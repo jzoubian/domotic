@@ -1,31 +1,71 @@
 # domotic — contrôleur solaire du chauffe-eau
 
-Remplace le pilotage Monabee du ballon d'eau chaude. Quand la production solaire
-rend la chauffe moins chère qu'en heures creuses, un Raspberry Pi 3 ferme un
-Shelly Pro 1 qui lance la chauffe en journée. En fin de nuit, il complète en heures
-creuses pour atteindre le temps de chauffe voulu.
+Un Raspberry Pi décide, chaque minute, s'il faut faire chauffer le ballon d'eau
+chaude. Il chauffe en journée quand les panneaux solaires produisent assez pour
+que ce soit moins cher que la nuit. En fin de nuit, il complète en heures
+creuses pour que l'eau soit chaude le matin.
 
-Toutes les minutes : mesurer (heure, Enphase, Tempo), décider, commander, journaliser.
+Le projet remplace le boîtier Monabee, dont le service s'arrête fin 2026. Tout
+reste à la maison : pas de cloud, pas d'abonnement.
 
-## Documentation
+## Comment ça marche
 
-| Document | Contenu |
+```
+ Panneaux solaires ──► passerelle Enphase ──┐
+ Couleur Tempo du jour (Internet) ──────────┼──► Raspberry Pi ──► Shelly ──► contacteur ──► ballon
+ Heure vérifiée (serveur NTP) ──────────────┘    (décide)        (relais)
+```
+
+Toutes les minutes, le Pi **mesure** la production, la couleur Tempo et l'heure,
+**décide**, **commande** le relais, puis **note** sa décision et sa raison dans
+un journal.
+
+- **Le jour** : chauffe si la production dépasse un seuil calculé d'après les
+  prix de l'électricité. Jamais en heures pleines un jour rouge.
+- **La nuit** : chauffe juste ce qui manque pour atteindre 3 h par jour, le plus
+  tard possible.
+- **En cas de doute** (mesure absente, heure incertaine, Pi arrêté), le relais
+  s'ouvre et le ballon ne chauffe pas. Une **marche forcée** dans l'interface web
+  sert de secours.
+- Le thermostat du ballon coupe de lui-même quand l'eau est chaude : pas besoin
+  de sonde.
+
+Une interface web, pensée pour le téléphone, montre l'état et permet quelques
+réglages.
+
+## Vocabulaire
+
+| Terme | Sens |
 |---|---|
-| [AGENT.md](AGENT.md) | **Avancement du projet** et consignes pour l'agent |
-| [PLAN.md](PLAN.md) | Contexte, architecture, règles de décision, tests de validation |
-| [docs/chauffe-eau.md](docs/chauffe-eau.md) | Journée type, lecture des décisions, réglages, pas d'eau chaude le matin |
-| [docs/deploiement-pi.md](docs/deploiement-pi.md) | Installer et exploiter le Pi, configurer le Shelly, renouveler le jeton Enphase |
-| [docs/interface-web.md](docs/interface-web.md) | Consulter et configurer depuis un navigateur ; installation sur le Pi |
-| [docs/branchement-zelec.md](docs/branchement-zelec.md) | Brancher les compteurs Zélec sur le Pi n°2 (v2) |
+| Heures creuses | Plage de nuit (22h–6h) où l'électricité est moins chère |
+| Tempo | Offre EDF : chaque jour est bleu, blanc ou rouge. Les jours rouges, les heures pleines coûtent environ 4 fois plus cher |
+| Passerelle Enphase (Envoy) | Boîtier qui remonte la production des panneaux solaires |
+| Shelly Pro 1 | Relais piloté par le réseau local, qui alimente la bobine du contacteur |
+| Contacteur | Interrupteur de puissance du ballon ; son sélecteur « 1 » force la chauffe sans le Pi |
+| Simulation (`dry_run`) | Le contrôleur décide et journalise sans commander le Shelly |
 
-## Démarrage sur le portable
+## Par où commencer
+
+| Vous voulez… | Lire |
+|---|---|
+| Comprendre ce que fait le chauffe-eau, lire ses décisions, réagir si l'eau est froide | [docs/chauffe-eau.md](docs/chauffe-eau.md) |
+| Utiliser l'interface web | [docs/interface-web.md](docs/interface-web.md) |
+| Installer ou mettre à jour le Raspberry Pi, configurer le Shelly | [docs/deploiement-pi.md](docs/deploiement-pi.md) |
+| Connaître le contexte, les choix et leurs raisons, les tests de validation | [PLAN.md](PLAN.md) |
+| Savoir où en est le projet | [AGENT.md](AGENT.md), section Statut |
+| Brancher les compteurs électriques Zélec (évolution prévue) | [docs/branchement-zelec.md](docs/branchement-zelec.md) |
+
+## Essayer sur un ordinateur
+
+Prérequis : [Nix](https://nixos.org) (fournit `uv`, Python et `sqlite3`), ou ces outils installés
+autrement.
 
 ```bash
 nix develop            # ou direnv (.envrc fourni)
-uv run pytest -q
+uv run pytest -q       # tests de la logique de décision
 ```
 
-Essai en simulation (`dry_run = true` : décide et journalise sans rien commander) :
+Essai en simulation, avec une vraie passerelle Enphase et un jeton d'accès :
 
 ```bash
 cp config/config.example.toml config.toml
@@ -37,9 +77,11 @@ sqlite3 journal.sqlite "select ts_utc, pv_w, tempo, on_wanted, reason, error fro
 
 ## Code (`src/domotic/`)
 
+Le contrôleur n'utilise que la bibliothèque standard de Python.
+
 | Module | Rôle |
 |---|---|
-| `main.py` | Boucle principale |
+| `main.py` | Boucle principale : mesurer, décider, commander, journaliser |
 | `water_heater.py` | Décision : temps de chauffe, heures creuses, seuils selon les prix, durées minimales, Tempo, sûretés |
 | `enphase.py` | Production lue sur la passerelle Enphase |
 | `tempo.py` | Couleur Tempo du jour, décompte de la saison |
@@ -49,7 +91,7 @@ sqlite3 journal.sqlite "select ts_utc, pv_w, tempo, on_wanted, reason, error fro
 | `journal.py` | Journal SQLite des mesures et décisions |
 | `config.py` | Chargement de la configuration TOML |
 | `web/` | Interface web (programme séparé) |
-| `zelec.py` | Compteurs Zélec par impulsions, index journalier (v2) |
+| `zelec.py` | Compteurs Zélec par impulsions, index journalier (évolution prévue) |
 
 ## Avertissement
 
