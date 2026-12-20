@@ -1,0 +1,11 @@
+.venv/
+__pycache__/
+*.pyc
+.pytest_cache/
+.direnv/
+# Secrets et données locales : jamais versionnés
+*.token
+config.toml
+*.sqlite
+*.pin
+web.toml

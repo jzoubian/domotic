@@ -1,0 +1,244 @@
+"""Interface web : modification protégée du fichier réel, affichage depuis le journal."""
+
+import threading
+import urllib.error
+import urllib.request
+from datetime import datetime, timedelta, timezone
+from pathlib import Path
+from urllib.parse import urlencode
+
+import pytest
+
+from domotic import config, manual
+from domotic.enphase import InverterReport
+from domotic.journal import Journal
+from domotic.ntp import ClockCheck
+from domotic.tempo import TempoDay
+from domotic.water_heater import PvReading, Tempo
+from domotic.web import settings
+from domotic.web.pin import PinError, PinGuard, read_pin
+from domotic.web.server import Server, WebConfig
+
+EXAMPLE = Path(__file__).parent.parent / "config" / "config.example.toml"
+PIN = "042137"
+
+
+@pytest.fixture
+def site(tmp_path):
+    path = tmp_path / "config.toml"
+    path.write_text(EXAMPLE.read_text().replace("/var/lib/domotic/journal.sqlite", str(tmp_path / "j.sqlite"))
+                    .replace("/etc/domotic/controller/manual.json", str(tmp_path / "manual.json")))
+    cfg = config.load(path)
+    server = Server(WebConfig("127.0.0.1", 0, path, tmp_path / "x", 3, 300), PinGuard(lambda: PIN, 3, 300))
+    threading.Thread(target=server.serve_forever, daemon=True).start()
+    journal = Journal(cfg.journal_path, cfg.hash, cfg.text)
+    yield f"http://127.0.0.1:{server.server_port}", path, journal
+    journal.close()
+    server.shutdown()
+    server.server_close()
+
+
+def fetch(url, form=None):
+    data = urlencode(form, doseq=True).encode() if form is not None else None
+    try:
+        with urllib.request.urlopen(url, data, timeout=5) as r:
+            return r.status, r.read().decode()
+    except urllib.error.HTTPError as e:
+        return e.code, e.read().decode()
+
+
+def tempo_form(path, **changes):
+    form = {"pin": PIN, "hash": config.load(path).hash, "retry_s": "600",
+            "unknown_tempo_is_red_months": ["12", "1", "2"]}
+    return form | changes
+
+
+def tick(journal, now, error=None, pv=None):
+    journal.tick(ts=now, pv=pv, tempo=Tempo.BLUE, on_wanted=False, reason="production insuffisante",
+                 dry_run=True, error=error)
+
+
+def test_saving_changes_only_the_edited_values(site):
+    url, path, journal = site
+    tick(journal, datetime.now(timezone.utc))
+    before = path.read_text()
+    status, page = fetch(f"{url}/tempo/modifier", tempo_form(path))
+    assert status == 200 and "appliquée au prochain cycle" in page
+    cfg = config.load(path)
+    assert cfg.tempo_retry_s == 600
+    assert cfg.heater.unknown_tempo_is_red_months == {12, 1, 2}
+    # Toutes les autres lignes, et les commentaires des lignes modifiées, sont intacts.
+    changed = [(a, b) for a, b in zip(before.splitlines(), path.read_text().splitlines(), strict=True) if a != b]
+    assert len(changed) == 2
+    for a, b in changed:
+        assert a.partition("#")[2] == b.partition("#")[2]
+
+
+def test_wrong_pin_changes_nothing_then_locks(site):
+    url, path, _ = site
+    before = path.read_text()
+    for _ in range(3):
+        assert fetch(f"{url}/tempo/modifier", tempo_form(path, pin="000000"))[0] == 403
+    assert fetch(f"{url}/tempo/modifier", tempo_form(path))[0] == 403  # bon code, mais bloqué
+    assert path.read_text() == before
+
+
+def test_lockout_ends_and_success_resets_the_count():
+    clock = [0.0]
+    guard = PinGuard(lambda: PIN, 2, 300, lambda: clock[0])
+    for bad_then_good in range(3):
+        with pytest.raises(PinError):
+            guard.check("1")
+        guard.check(PIN)
+    for _ in range(2):
+        with pytest.raises(PinError):
+            guard.check("1")
+    with pytest.raises(PinError):
+        guard.check(PIN)
+    clock[0] = 301.0
+    guard.check(PIN)
+
+
+def test_new_pin_applies_without_restart(tmp_path):
+    file = tmp_path / "web.pin"
+    file.write_text(PIN + "\n")
+    guard = PinGuard(lambda: read_pin(file), 5, 300)
+    guard.check(PIN)
+    file.write_text("777777\n")
+    guard.check("777777")
+    with pytest.raises(PinError):
+        guard.check(PIN)
+    file.write_text("")  # fichier vidé : rien ne passe, pas même un code vide
+    with pytest.raises(PinError):
+        guard.check("")
+
+
+@pytest.mark.parametrize("changes", [
+    {"retry_s": "1"},                              # harcèlerait l'API publique
+    {"retry_s": "abc"},
+    {"unknown_tempo_is_red_months": ["13"]},
+    {"hash": "000000000000"},                      # fichier modifié entre-temps
+])
+def test_unacceptable_values_are_refused(site, changes):
+    url, path, _ = site
+    before = path.read_text()
+    assert fetch(f"{url}/tempo/modifier", tempo_form(path, **changes))[0] == 400
+    assert path.read_text() == before
+
+
+def test_undeclared_settings_cannot_be_changed(site):
+    url, path, _ = site
+    fetch(f"{url}/tempo/modifier", tempo_form(path, dry_run="false", host="192.168.1.66"))
+    cfg = config.load(path)
+    assert cfg.dry_run is True and cfg.enphase_host == "192.168.1.249"
+
+
+def test_incoherent_configuration_is_never_written(tmp_path):
+    path = tmp_path / "config.toml"
+    path.write_text(EXAMPLE.read_text())
+    margin = settings.IntSetting("water_heater", "offpeak_margin_min", "Marge", "min", 0, 9999, "")
+    with pytest.raises(settings.SettingsError):
+        settings.save(path, config.load(path).hash, {margin: 300})  # plus rien des heures creuses
+    assert path.read_text() == EXAMPLE.read_text()
+    assert list(tmp_path.iterdir()) == [path]
+
+
+def test_panels_show_what_the_controller_recorded(site):
+    url, path, journal = site
+    now = datetime.now(timezone.utc)
+    today = now.astimezone(config.load(path).heater.timezone).date()
+    journal.inverters([InverterReport("SN1", 187, 209, now)])
+    journal.token_expiry(now, now + timedelta(days=12, hours=1))
+    journal.tempo_day(now, TempoDay(today, Tempo.WHITE, "2026-2027"))
+    tick(journal, now, pv=PvReading(1336, now), error="enphase: <panne>; tempo demain: hors ligne")
+
+    _, page = fetch(f"{url}/enlighten")
+    assert "1\u202f336\u00a0W" in page and "SN1" in page and "dans 12 j" in page
+    assert "&lt;panne&gt;" in page and "<panne>" not in page and "hors ligne" not in page
+    _, page = fetch(f"{url}/tempo")
+    assert "Blanc" in page and "Pas encore publiée" in page and "hors ligne" in page
+
+
+def test_silent_controller_is_reported_on_every_panel(site):
+    url, _, journal = site
+    tick(journal, datetime.now(timezone.utc) - timedelta(hours=2))
+    for panel in ("/", "/chauffe-eau", "/enlighten", "/tempo", "/tarifs"):
+        assert "Contrôleur muet depuis 2 h" in fetch(url + panel)[1]
+
+
+def command(path):
+    cfg = config.load(path)
+    return manual.read(cfg.manual_file, datetime.now(timezone.utc), cfg.manual_max_on)
+
+
+def test_forced_heating_reaches_the_controller_and_can_be_cancelled(site):
+    url, path, journal = site
+    tick(journal, datetime.now(timezone.utc))
+    status, page = fetch(f"{url}/chauffe-eau/marche", {"pin": PIN, "hours": "2"})
+    assert status == 200 and "Chauffe forcée jusqu" in page
+    order = command(path)
+    assert order.on and timedelta(minutes=119) < order.until - datetime.now(timezone.utc) <= timedelta(hours=2)
+    # Le contrôleur tourne sous un autre utilisateur : il doit pouvoir lire le fichier.
+    assert config.load(path).manual_file.stat().st_mode & 0o777 == 0o644
+
+    _, page = fetch(f"{url}/chauffe-eau/auto", {"pin": PIN})
+    assert "Mode automatique" in page and command(path) is None
+
+
+def test_forced_stop_may_last_until_cancelled(site):
+    url, path, _ = site
+    fetch(f"{url}/chauffe-eau/arret", {"pin": PIN, "hours": ""})
+    assert command(path) == manual.Manual(False, None)
+
+
+@pytest.mark.parametrize("form, status", [
+    ({"pin": "000000", "hours": "2"}, 403),
+    ({"pin": PIN, "hours": "12"}, 400),  # plus long que max_on_h
+    ({"pin": PIN, "hours": ""}, 400),    # chauffe sans fin
+])
+def test_refused_forced_heating_writes_nothing(site, form, status):
+    url, path, _ = site
+    assert fetch(f"{url}/chauffe-eau/marche", form)[0] == status
+    assert command(path) is None
+
+
+def test_price_change_moves_the_break_even_production(site):
+    url, path, _ = site
+    before = config.load(path)
+    form = {s.key: str(settings.current(before.text, s)) for s in settings.PRICES}
+    form |= {"pin": PIN, "hash": before.hash, "blue_peak": "20,50"}
+    status, page = fetch(f"{url}/tarifs/modifier", form)
+    after = config.load(path).heater
+    assert status == 200 and "20,50" in page
+    assert after.prices[Tempo.BLUE].peak == 20.5
+    assert after.off_threshold_w(Tempo.BLUE) > before.heater.off_threshold_w(Tempo.BLUE)
+    assert after.prices[Tempo.RED] == before.heater.prices[Tempo.RED]
+
+
+def test_ntp_state_is_shown(site):
+    url, _, journal = site
+    now = datetime.now(timezone.utc)
+    tick(journal, now)
+    journal.clock_check(now - timedelta(minutes=40), True, ClockCheck(0.02, None))
+    assert "Serveur NTP joignable" in fetch(url)[1]
+    journal.clock_check(now, False, ClockCheck(None, "délai dépassé"))
+    page = fetch(f"{url}/chauffe-eau")[1]
+    assert "Heure non vérifiée" in page and "0,02 s" in page and "délai dépassé" in page
+
+
+def test_heating_time_is_shown_and_its_target_can_be_changed(site):
+    url, path, journal = site
+    now = datetime.now(timezone.utc)
+    day_start, _ = config.load(path).heater.heating_day(now)
+    journal.tick(ts=max(day_start, now - timedelta(seconds=90)), pv=None, tempo=Tempo.BLUE, on_wanted=True,
+                 reason="soleil", dry_run=True, error=None)
+    for panel in ("/", "/chauffe-eau"):
+        page = fetch(url + panel)[1]
+        assert "Chauffe cumulée depuis 06:00" in page and "sur 3 h 00" in page
+
+    form = {"pin": PIN, "hash": config.load(path).hash, "heating_target_min": "240"}
+    status, page = fetch(f"{url}/chauffe-eau/modifier", form)
+    assert status == 200 and "sur 4 h 00" in page
+    assert config.load(path).heater.heating_target == timedelta(hours=4)
+    form |= {"hash": config.load(path).hash, "heating_target_min": "0"}  # plus d'eau chaude
+    assert fetch(f"{url}/chauffe-eau/modifier", form)[0] == 400

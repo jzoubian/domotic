@@ -1,0 +1,30 @@
+[project]
+name = "domotic"
+version = "0.1.0"
+description = "Contrôleur local du chauffe-eau : surplus solaire Enphase, Tempo, Shelly"
+requires-python = ">=3.11"
+# Contrôleur : bibliothèque standard uniquement (facile à déployer sur le Pi 3).
+dependencies = []
+
+[project.optional-dependencies]
+# Lecture des GPIO (compteurs Zélec, Pi n°2) : uv sync --extra pi
+pi = ["gpiod==2.6.0"]
+# Interface web : modifier le TOML en gardant ses commentaires (uv sync --extra web)
+web = [
+    "tomlkit==0.15.3",
+]
+
+[project.scripts]
+domotic = "domotic.main:main"
+domotic-zelec = "domotic.zelec:main"
+domotic-web = "domotic.web.server:main"
+
+[dependency-groups]
+dev = ["pytest==8.3.5", "tomlkit==0.15.3"]
+
+[build-system]
+requires = ["hatchling==1.27.0"]
+build-backend = "hatchling.build"
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]

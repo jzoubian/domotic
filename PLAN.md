@@ -1,0 +1,206 @@
+# Plan de reprise de l'installation solaire après l'arrêt de Monabee
+
+*Rédigé le 2026-12-06, mis à jour le 2026-12-20. Arrêt du service Monabee prévu vers le 31/12/2026.*
+
+## 1. Objectif
+
+Piloter le chauffe-eau sans Monabee **avant le 31/12/2026**, avec une solution :
+
+- **locale** : pas de cloud ni d'abonnement ;
+- **sûre** : en cas de doute, pas de chauffe au prix fort ; une marche forcée et le sélecteur du contacteur servent de secours ;
+- **sobre** : on réutilise le matériel existant (Raspberry Pi 3) et on écrit un contrôleur maison, plutôt que d'acheter un serveur pour Home Assistant ;
+- **évolutive** : on pourra y ajouter la filtration de la piscine et la recharge de la voiture.
+
+Le chauffage solaire est **un bonus**. Ce qui compte en premier, c'est la chauffe en heures creuses.
+
+## 2. Constats issus de l'audit
+
+| Élément | Constat | Décision |
+|---|---|---|
+| Panneaux DualSun, 8 × IQ7A | Ne dépendent pas de Monabee | Conserver |
+| Enphase IQ Gateway (192.168.1.249), modèle **Envoy-S-Standard-EU**, firmware **D8.2.4264** | API locale en HTTPS avec un jeton Enlighten (obligatoire depuis le firmware 7). Version Standard : sans tores de mesure, elle ne connaît que la production, telle que la remontent les micro-onduleurs, **rafraîchie environ toutes les 15 min** (relevé du 2026-12-20) | Conserver, c'est la source de la production |
+| BeeNet V2.3 (192.168.1.115) | Aucun port ouvert ; XMEGA + W5200 ; fonctionne uniquement comme client du cloud | Débrancher et ranger |
+| Smartbee V1.5 | XMEGA + ADE7953 + 2 relais, sans documentation. **Il commande la bobine 230 V du contacteur** : fil noir sur A1, fil gris sur A2, tous deux reliés au Smartbee (relevé du 2026-12-20). Débranché le 2026-12-20 | Ranger (rétro-ingénierie éventuelle plus tard) |
+| 2 × Zélec EM380PU | Sorties à impulsions S0 (optocoupleur interne, libre de potentiel : déjà isolées du 230 V), aujourd'hui câblées sur le Smartbee. 1000 imp/kWh, fil rouge SO+, fil noir SO− sur les deux | Conserver ; à exploiter en v2 (câblage : [docs/branchement-zelec.md](docs/branchement-zelec.md)) |
+| Contacteur Multi9 CT 15378 (3P, 25 A, bobine 230 V) | Il commute déjà les 3 phases du ballon. Le sélecteur ne tenait plus sur « 1 » ; il fonctionne normalement depuis que le Smartbee est débranché (2026-12-20) | Conserver |
+| Ballon Ariston Stileos 200 L triphasé (environ 3 kW) | Le thermostat intégré coupe la chauffe quand l'eau est chaude | Ne rien changer au ballon |
+| Linky | Installé **à l'extérieur** ; liaison C1-C2 **introuvable** dans le tableau (2026-12-20) | Heures creuses définies dans la configuration du contrôleur, voir §3 |
+| 2 × Raspberry Pi 3 (1 Go) | Trop justes pour Home Assistant OS (2 Go minimum), mais suffisants pour un contrôleur Python | Pi n°1 : contrôleur. Pi n°2 : réserve, puis lecture des compteurs Zélec en v2 |
+
+Ces constats mènent à trois conclusions :
+
+- **Côté puissance, il n'y a rien à concevoir.** Il suffit de remplacer ce qui alimente la bobine du contacteur : la phase sur A1 **et le neutre sur A2**, qui passent tous deux par le Smartbee.
+- **Une sonde de température n'est pas nécessaire en v1.** Le thermostat du ballon limite déjà la chauffe : avec du courant chaque nuit, le ballon ne prend que l'énergie qui lui manque.
+- **Le gain solaire est limité.** Les panneaux font 3 kWc, avec un maximum réaliste d'environ 2,6 kW. Le ballon tire 3 kW en tout ou rien. Il importera donc presque toujours une partie de son courant du réseau.
+
+## 3. Architecture
+
+Le Shelly commande seul la bobine du contacteur, la nuit comme le jour.
+
+```
+230V ───── [Shelly Pro 1 (contact sec)] ───── A1  Bobine CT 15378 ── A2 ── N
+                     ▲ HTTP local (RPC)
+              Contrôleur Python (Raspberry Pi 3, service systemd)
+              ├─ Serveur NTP : contrôle de l'heure
+              ├─ Enphase IQ Gateway : production (HTTPS local + jeton)
+              ├─ Couleur Tempo : API (RTE ou service public)
+              └─ Journal : SQLite (mesures, décisions, paramètres)
+```
+
+- **Nuit** : en fin d'heures creuses (22h–6h, moins une marge), le contrôleur ferme le Shelly le temps de compléter la chauffe du jour (§7).
+- **Jour** : il le ferme quand la production solaire est suffisante.
+
+**Pas d'horloge modulaire (décision du 2026-12-20).** La liaison heures creuses du Linky (C1-C2) est introuvable, et on renonce à une horloge en parallèle du Shelly. En contrepartie, **l'eau chaude n'est plus garantie hors logiciel** :
+
+| Panne | Effet | Secours |
+|---|---|---|
+| Internet ou serveur NTP, plus de 30 min | Plus de chauffe automatique, nuit comprise | Marche forcée dans l'interface (4 h, à renouveler) |
+| Contrôleur arrêté, Pi ou réseau local en panne | Le Shelly se rouvre seul en 5 min au plus (chien de garde, §7) | Interface web locale du Shelly, si le réseau marche |
+| Shelly en panne | Aucune chauffe | Sélecteur du contacteur sur « 1 » |
+
+**Le sélecteur est le seul secours indépendant de tout le reste.** Il fonctionne de nouveau depuis que le Smartbee est débranché (2026-12-20) ; le test n° 8 (§8) le vérifiera en charge.
+
+## 4. Matériel à commander
+
+| Matériel | Rôle | Prix indicatif |
+|---|---|---|
+| **Shelly Pro 1**, référence `SPSW-201XE16EU` (version v1, la plus récente) ou `SPSW-001XE16EU` (version d'origine) | Commande de la bobine : contact sec 16 A, rail DIN, Wi-Fi et Ethernet, API locale | ~50–60 € |
+| *(conseillé)* Filtre RC (*snubber*) 0,1 µF / 100 Ω, 230 V | Aux bornes de la bobine (A1-A2) : amortit la surtension à l'ouverture et protège le contact du Shelly | ~10 € |
+| *(conseillé)* Carte microSD « endurance », 32 Go | Système du Pi 3. L'écriture des journaux reste limitée | ~10–15 € |
+| *(selon le diagnostic)* Acti9 iCT A9C21833 | Remplacement du contacteur si le sélecteur est défectueux : seul secours en cas de panne du Shelly | ~60 € |
+| *(v2)* Shelly Pro 3EM | Mesure du surplus réel à l'arrivée | ~110 € |
+
+**Le modèle est bien le Pro 1, pas le Pro 1PM.** La mesure de puissance du 1PM ne servirait à rien ici : elle ne verrait que le courant de la bobine.
+
+## 5. Planning
+
+| Période | Action | Fait |
+|---|---|---|
+| **06/12** | Réserver l'électricien (voir le cahier des charges au §6) | [ ] |
+| **06/12** | Commander le Shelly Pro 1 | [x] |
+| **06/12** | Vérifier l'accès **propriétaire** au compte Enphase Enlighten et récupérer un jeton d'accès local | [x] |
+| 07/12 – 13/12 | Installer Raspberry Pi OS Lite 64 bits sur le Pi 3 : IP fixe, accès SSH par clé, synchronisation de l'heure (NTP) | [x] |
+| 07/12 – 13/12 | Écrire le contrôleur : lecture Enphase et Tempo, journal SQLite. Le lancer d'abord en **mode simulation** (il décide sans commander) | [x] |
+| 14/12 – 20/12 | **Passage de l'électricien** (§6) | [ ] |
+| 14/12 – 20/12 | Configurer le Shelly (IP fixe, état « éteint » au démarrage, cloud désactivé) ; activer la commande réelle | [ ] |
+| 21/12 – 27/12 | Tests de validation (§8) | [ ] |
+| **avant le 31/12** | Bascule définitive ; ranger le BeeNet et le Smartbee | [ ] |
+
+Le planning dépend avant tout de la disponibilité de l'électricien, avec les fêtes de fin d'année au milieu.
+
+## 6. Cahier des charges pour l'électricien
+
+Durée estimée : environ 1 h, **hors tension**.
+
+1. La bobine du contacteur CT 15378 est reliée au Smartbee par deux fils : **noir sur A1, gris sur A2**. Vérifier lequel porte la phase et d'où vient le neutre : la couleur grise ne le dit pas.
+2. **Débrancher ces deux fils du Smartbee.** Relier **A2 directement au neutre** : sans le Smartbee, il n'y arrive plus. Laisser le Smartbee en place ou le déposer, sans rien détruire.
+3. Poser le **Shelly Pro 1** : alimentation L et N, et contact sec (bornes I et O) entre la phase de commande protégée et A1. Phase et neutre de la commande pris sous le même différentiel.
+4. Réparer le **sélecteur 0 / AUTO / 1** du contacteur, qui ne tient plus sur « 1 ». Le remplacer par un iCT A9C21833 s'il est défectueux. C'est le seul secours de l'installation si le Shelly ou le Pi tombe en panne.
+5. Ne pas toucher aux protections ni au thermostat du ballon.
+6. Étiqueter les fils des impulsions Zélec qui vont au Smartbee (rouge SO+, noir SO− : **mêmes couleurs sur les deux compteurs**), consommation ou production, et laisser une paire torsadée en attente vers l'emplacement du Pi n°2, pour la v2 (voir [docs/branchement-zelec.md](docs/branchement-zelec.md)).
+
+## 7. Contrôleur maison (v1)
+
+### Principes
+
+- Un programme Python simple (projet `uv`, dépendances fixées), lancé comme **service systemd** sur le Pi 3.
+- Une boucle toutes les 60 s : **mesurer, décider, commander, journaliser**.
+- Les paramètres (seuils, plages horaires, adresses IP) sont dans un fichier de configuration versionné. Chaque ligne du journal est enregistrée avec la version des paramètres utilisés.
+- **En cas de doute, le contrôleur ouvre le Shelly.** S'il ne peut pas vérifier l'heure, il ne chauffe plus du tout. S'il ne peut pas lire l'Enphase ou connaître la couleur Tempo, il renonce seulement à la chauffe solaire. Seule la marche forcée passe outre.
+- **Chien de garde :** chaque commande de fermeture est envoyée avec une minuterie de réouverture automatique (`Switch.Set?id=0&on=true&toggle_after=300`), renouvelée à chaque passage de la boucle. Si le contrôleur s'arrête, le Shelly se rouvre seul au bout de 5 minutes.
+
+### Entrées et sortie
+
+| Fonction | Interface |
+|---|---|
+| Production photovoltaïque `P_pv` | `GET https://192.168.1.249/api/v1/production` avec l'en-tête `Authorization: Bearer <jeton>` (certificat auto-signé). La valeur n'est mise à jour qu'**environ toutes les 15 min** ; l'horodatage des remontées est disponible via `/api/v1/production/inverters` (`lastReportDate`). Le jeton propriétaire s'obtient sur `entrez.enphaseenergy.com`, avec le numéro de série de la passerelle (étiquette de la passerelle, application Enphase, ou balise `<sn>` de `https://<ip-envoy>/info`, lisible sans jeton) ; il est valable environ 1 an et doit être renouvelé |
+| Couleur Tempo `tempo` | API Tempo (RTE avec un compte gratuit, ou un service public). Si la couleur est inconnue entre novembre et mars, on considère que c'est un jour **rouge** |
+| Heure | Interrogation directe d'un serveur NTP (`[ntp]`) toutes les 15 min. L'heure est sûre si le serveur a répondu depuis moins de 30 min et si l'écart est inférieur à 30 s |
+| Commande manuelle | Fichier `manual.json` écrit par l'interface web : marche forcée (4 h au plus) ou arrêt forcé |
+| Commande | `GET http://<ip-shelly>/rpc/Switch.Set?id=0&on=true\|false[&toggle_after=300]` |
+
+### Règles
+
+Dans l'ordre de priorité :
+
+| Règle | Condition | Action |
+|---|---|---|
+| Arrêt forcé | Demandé dans l'interface, pour une durée ou jusqu'à annulation | Shelly ouvert |
+| Marche forcée | Demandée dans l'interface, pour une durée limitée (4 h au plus) | Shelly fermé, même un jour rouge ou sans réponse NTP |
+| Heure non vérifiée | Serveur NTP muet depuis 30 min, ou horloge décalée : on suppose les heures pleines, et la plage solaire n'est plus vérifiable | Shelly ouvert |
+| Heures creuses | Il manque du temps de chauffe, et il reste juste de quoi l'atteindre avant 5h50 (22h–6h moins une marge de 10 min de chaque côté), quelle que soit la couleur | Shelly fermé |
+| Jour rouge | Heures pleines d'un jour rouge, ou de couleur inconnue entre novembre et mars | Shelly ouvert |
+| Marche solaire | `P_pv > seuil de marche` confirmée par des remontées Enphase espacées d'au moins 15 min, donc par **2 groupes de remontées**, entre 9h et 17h, et `tempo ≠ rouge` | Shelly fermé |
+| Arrêt solaire | `P_pv < seuil d'arrêt` sur 1 remontée (après 15 min de marche au moins), ou après 17h | Shelly ouvert |
+| Donnée périmée | Dernière remontée Enphase vieille de plus de 20 min | Shelly ouvert |
+| Anti-battement | Au moins 15 min entre deux changements, en marche comme à l'arrêt. Un seul paramètre, `change_interval_min`, qui sert aussi à la confirmation. Les arrêts de sûreté (défaut, donnée périmée, jour rouge, 17h) restent immédiats | — |
+| Défaut | Mesure ou couleur Tempo indisponible | Shelly ouvert |
+
+**Temps de chauffe (décision du 2026-12-20).** On veut 3 h de chauffe par jour (`heating_target_min`, modifiable dans l'interface), soleil compris. Le cumul repart de zéro à 6h. La nuit complète ce qui manque, le plus tard possible : sans soleil, de 2h50 à 5h50 ; après 2 h de soleil, de 4h50 à 5h50. Durée atteinte : pas de chauffe de nuit, mais la chauffe solaire reste permise.
+
+- Le cumul est le temps passé **Shelly fermé**, relu dans le journal à chaque cycle : il survit à un redémarrage. Il ne dit pas si le thermostat du ballon a coupé, et ignore une chauffe lancée par le sélecteur ou par l'interface du Shelly.
+- En cas de doute (commande en échec, contrôleur arrêté), le temps n'est pas compté : on chauffe plutôt trop que pas assez.
+- Contrepartie : une panne entre 3h et 6h ne peut plus être rattrapée avant le matin.
+
+**Marge des heures creuses.** Elle couvre l'écart possible avec l'horloge du Linky. Elle est au moins égale au chien de garde : si le contrôleur s'arrête à 5h49, le Shelly se rouvre avant 6h.
+
+**Seuils solaires.** Ils découlent des prix d'achat (`[prices]`, modifiables dans l'interface). La maison consomme d'abord la production, le ballon prend le reste et complète au réseau. Chauffer en journée coûte moins cher qu'attendre la nuit si :
+
+`seuil d'arrêt = maison + ballon × (1 − prix HC / prix HP)` et `seuil de marche = seuil d'arrêt + hystérésis`
+
+| Jour | HC | HP | Seuil d'arrêt | Seuil de marche |
+|---|---|---|---|---|
+| Bleu | 13,56 | 16,54 | 841 W | 1241 W |
+| Blanc | 15,36 | 19,21 | 901 W | 1301 W |
+| Rouge | 16,15 | 72,95 | pas de chauffe en heures pleines | |
+
+Prix en centimes d'euro TTC par kWh, relevés le 2026-12-20. Ces seuils supposent un ballon de 3 kW, **une maison qui consomme 300 W (hypothèse, à remplacer par la mesure Zélec)** et 400 W d'hystérésis. La vente du surplus n'est pas comptée : le but est de consommer sa production.
+
+### Tests du logiciel
+
+Les tests portent sur la logique de décision, en lui fournissant des séries de mesures simulées :
+
+- l'hystérésis et les durées minimales ;
+- le blocage automatique les jours rouges, et la marche forcée qui passe outre ;
+- le temps de chauffe cumulé, son complément en fin de nuit, les heures creuses et leurs marges, l'heure non vérifiée, les commandes manuelles ;
+- l'équilibre entre coût de jour et coût de nuit au seuil calculé ;
+- le passage en défaut quand une mesure ou la couleur Tempo manque ;
+- le comportement autour de 17h et des changements d'heure.
+
+## 8. Tests de validation (avant la bascule)
+
+| # | Test | Résultat attendu |
+|---|---|---|
+| 1 | Laisser fonctionner une nuit normale | Le contacteur se ferme à l'heure annoncée dans l'interface (2h50 sans soleil) et s'ouvre à 5h50 ; il y a de l'eau chaude le matin |
+| 2 | Redémarrer le Pi pendant la chauffe de nuit | La chauffe reprend seule en quelques minutes |
+| 3 | Couper Internet (pas le réseau local) pendant une chauffe de nuit | Shelly ouvert en 30 min environ, état NTP affiché ; la marche forcée relance la chauffe |
+| 4 | Couper le courant pendant 1 h, puis le rétablir | Le Shelly redémarre ouvert ; la chauffe de nuit reprend dès que l'heure est vérifiée |
+| 5 | Débrancher le câble réseau du Pi pendant que le Shelly est fermé (un arrêt propre du service ouvre déjà le Shelly, sans passer par le chien de garde) | Le Shelly se rouvre en 5 minutes au plus (chien de garde) |
+| 6 | Journée ensoleillée | Le Shelly ne se ferme que dans les conditions du §7, sans battement |
+| 7 | Jour rouge (ou simulé) | Aucune chauffe automatique en heures pleines ; la marche forcée fonctionne |
+| 8 | Pi et Shelly éteints, mettre le sélecteur du contacteur sur « 1 » | Le ballon chauffe, et le sélecteur tient |
+| 9 | Ballon déjà chaud et contacteur fermé | Le thermostat coupe ; aucune consommation (visible au compteur Zélec) |
+
+## 9. Évolutions (v2 et suivantes, sans contrainte de date)
+
+1. **Shelly Pro 3EM** à l'arrivée. Il donne le surplus réel phase par phase. Il permet aussi de savoir si le ballon est plein : contacteur fermé mais pas de saut d'environ 3 kW, c'est que le thermostat a coupé.
+2. **Compteurs Zélec** : lire leurs impulsions sur les GPIO du Pi n°2, **en direct** (SO+ sur un GPIO avec une résistance de tirage vers 3,3 V, SO− à la masse). La sortie S0 du compteur est déjà un optocoupleur, il n'en faut pas un second. Module `zelec.py` (comptage et puissance testés) ; câblage dans [docs/branchement-zelec.md](docs/branchement-zelec.md). Index journalier remis à zéro à minuit, conservé sur le Pi n°2. Il reste à le transmettre au contrôleur, qui pourra remplacer `house_load_w` par la consommation mesurée.
+3. **Interface web** : supervision et configuration, un panneau par sous-système. Prototype écrit, voir [docs/interface-web.md](docs/interface-web.md). Choix : programme séparé, qui ne communique avec le contrôleur que par le journal et le fichier de configuration ; consultation libre, code à 6 chiffres pour modifier ; réseau local ou VPN seulement. Les réglages du Shelly et `dry_run` n'y sont pas modifiables ; la marche et l'arrêt forcés passent par le contrôleur, qui garde ses sûretés.
+4. **Report de la chauffe de nuit** quand la prévision solaire du lendemain est bonne. Le contrôleur commandant déjà la nuit, aucun matériel de commande à ajouter ; la sonde de température devient alors utile.
+5. **Filtration de la piscine** : même schéma (Shelly + contacteur de la pompe), ajoutée comme une charge de plus au contrôleur.
+6. **Recharge de la voiture** : borne pilotable en local (OCPP).
+7. *(Optionnel)* Passer à Home Assistant si un serveur adapté devient abordable.
+8. *(Optionnel)* Rétro-ingénierie du BeeNet et du Smartbee.
+
+## 10. Questions ouvertes
+
+- [x] Revente du surplus : c'est un bonus, elle n'entre pas dans le calcul. Les seuils viennent des prix d'achat (§7).
+- [x] Liaison heures creuses entre le Linky et le tableau : non trouvée (2026-12-20).
+- [x] Horloge modulaire : non, la chauffe de nuit passe par le contrôleur (2026-12-20, §3).
+- [ ] Consommation de la maison sans le ballon (`house_load_w`) : 300 W supposés, à mesurer avec les compteurs Zélec.
+- [x] Le sélecteur du contacteur est-il défectueux ? Non : il fonctionne normalement depuis que le Smartbee est débranché (2026-12-20). Pas de remplacement à prévoir.
+- [x] Modèle et firmware de la passerelle : Envoy-S-Standard-EU, D8.2.4264.
+- [x] Accès Enlighten propriétaire et jeton local (`entrez.enphaseenergy.com`) : obtenus, jeton valable jusqu'au 2027-12-06.
+- [x] Remontées Enphase toutes les 15 min environ, et non 5 (relevé du 2026-12-20) : on s'en contente pour l'instant, avec 15 min entre deux changements. À revoir une fois les compteurs Zélec branchés : la mesure sera continue, mais les changements resteront espacés de plusieurs minutes, car chauffer une minute ne sert à rien.
+- [ ] Puissance exacte du ballon (plaque signalétique).
+- [x] Source de la couleur Tempo : service public `api-couleur-tempo.fr`, sans compte.

@@ -1,0 +1,9 @@
+# Configuration de l'interface web. Copier en web.toml (non versionné) et adapter.
+
+[web]
+listen = "0.0.0.0"         # toutes les interfaces du Pi ; ne jamais ouvrir ce port sur la box
+port = 8080
+controller_config = "/etc/domotic/controller/config.toml"  # fichier affiché et modifié
+pin_file = "/etc/domotic/web.pin"                          # code à 6 chiffres, demandé pour modifier
+max_pin_failures = 5       # codes faux consécutifs avant blocage
+lockout_s = 300            # secondes de blocage des modifications

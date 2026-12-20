@@ -1,0 +1,18 @@
+[Unit]
+Description=Contrôleur solaire du chauffe-eau
+# Pas d'attente de l'heure NTP : le contrôleur la vérifie lui-même, et la marche
+# forcée doit rester possible après une coupure de courant sans Internet.
+Wants=network-online.target
+After=network-online.target
+
+[Service]
+Type=simple
+User=domotic
+WorkingDirectory=/opt/domotic
+ExecStart=/opt/domotic/.venv/bin/domotic --config /etc/domotic/controller/config.toml
+Restart=always
+RestartSec=30
+StateDirectory=domotic
+
+[Install]
+WantedBy=multi-user.target

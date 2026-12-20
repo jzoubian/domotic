@@ -1,0 +1,240 @@
+# Déployer le contrôleur sur le Raspberry Pi n°1
+
+Procédure suivie le 2026-12-20, de la carte SD vierge au service en
+**simulation** (`dry_run = true`). Elle permet de refaire l'installation à
+l'identique, par exemple après une panne de carte SD.
+
+## 1. Installation de référence
+
+| Élément | Valeur |
+|---|---|
+| Matériel | Raspberry Pi 3 Model B Rev 1.2, microSD 64 Go |
+| Système | Raspberry Pi OS Lite 64 bits, image du 2026-12-18 (Debian 13 Trixie) |
+| Python | 3.13.5, celui du système |
+| uv | 0.9.30, dans `/usr/local/bin` |
+| Nom d'hôte / utilisateur | `domotic-pi` / `zoubian` (SSH par clé uniquement) |
+| Réseau | Ethernet, `192.168.1.250` (réservé dans la box pour la MAC du Pi) ; Wi-Fi coupé |
+| Configuration | `config/config.example.toml` avec `retry_s = 3600` et `dry_run = false`, empreinte `2a9e76b182c4` (2026-12-20, 20h21) |
+| Jeton Enphase | expire le 2027-12-06 |
+
+| Emplacement sur le Pi | Contenu |
+|---|---|
+| `/opt/domotic` | Code et environnement `.venv` (propriétaire `zoubian`) |
+| `/etc/domotic/controller/config.toml` | Configuration active. Modifiable depuis l'[interface web](interface-web.md), qui s'installe ensuite |
+| `/etc/domotic/enphase.token` | Jeton Enphase, lisible par `domotic` seulement (mode 600) |
+| `/var/lib/domotic/journal.sqlite` | Mesures et décisions, créé par le service |
+| `/etc/systemd/system/domotic.service` | Service, lancé sous l'utilisateur système `domotic` |
+
+## 2. Clé SSH (portable)
+
+```bash
+ssh-keygen -t ed25519 -f ~/.ssh/id_ed25519_domotic -C domotic
+cat ~/.ssh/id_ed25519_domotic.pub
+```
+
+## 3. Flasher la carte SD (portable)
+
+Il faut **Raspberry Pi Imager 2.x** : la version 1.9.6 de nixos-25.11 ne sait
+pas préconfigurer Trixie. Imager efface toute la carte et refait les
+partitions, il n'y a rien à préparer.
+
+```bash
+IMAGER=$(nix build --no-link --print-out-paths github:NixOS/nixpkgs/nixos-26.05#rpi-imager)
+sudo -E env QT_QUICK_BACKEND=software $IMAGER/bin/rpi-imager
+```
+
+Dans Imager :
+
+- modèle : Raspberry Pi 3 ;
+- système : *Raspberry Pi OS (other)* → *Raspberry Pi OS Lite (64-bit)* ;
+- stockage : la carte SD, **en vérifiant sa taille** ;
+- personnalisation : nom d'hôte `domotic-pi`, utilisateur `zoubian`, fuseau
+  `Europe/Paris`, clavier `fr`, SSH par clé publique (clé du §2), pas de Wi-Fi.
+
+Laisser la vérification se terminer.
+
+## 4. Réseau
+
+1. Brancher le câble Ethernet, puis l'alimentation, et attendre quelques minutes.
+2. Dans la box, réserver `192.168.1.250` pour la MAC Ethernet du Pi. La box
+   l'affiche dans la liste des appareils connectés ; sur le Pi :
+   `cat /sys/class/net/eth0/address`. Avec un autre Pi, la MAC change.
+3. Sur le portable, ajouter à `~/.ssh/config` :
+
+   ```
+   Host domotic-pi
+     HostName 192.168.1.250
+     User zoubian
+     IdentityFile ~/.ssh/id_ed25519_domotic
+     IdentitiesOnly yes
+   ```
+
+4. Si le Wi-Fi a été configuré, le couper. Le réglage survit aux redémarrages :
+
+   ```bash
+   ssh -t domotic-pi 'sudo nmcli radio wifi off && nmcli radio wifi'
+   ```
+
+## 5. Préparer le système (Pi)
+
+```bash
+sudo apt update && sudo apt full-upgrade -y
+sudo apt install -y rsync sqlite3
+curl -LsSf https://astral.sh/uv/0.9.30/install.sh | sudo env UV_INSTALL_DIR=/usr/local/bin sh
+sudo useradd --system --home /opt/domotic domotic
+sudo install -d -o $USER /opt/domotic
+sudo install -d /etc/domotic/controller
+sudo reboot
+```
+
+Le Pi 3 n'a pas d'horloge sauvegardée : son heure est fausse après une coupure
+de courant, jusqu'à la réponse d'un serveur NTP. Le contrôleur démarre sans
+attendre mais vérifie l'heure à chaque cycle ; d'ici là, seule la marche forcée chauffe.
+
+## 6. Copier le projet et le jeton (portable)
+
+```bash
+cd ~/Workspace/perso/domotic
+rsync -av --exclude .venv --exclude __pycache__ --exclude .pytest_cache --exclude .direnv ./ domotic-pi:/opt/domotic/
+scp -p ~/.config/enphase.token domotic-pi:enphase.token
+```
+
+## 7. Installer le service (Pi)
+
+```bash
+cd /opt/domotic
+UV_PYTHON_DOWNLOADS=never uv sync --frozen --no-dev --extra web
+sudo install -m 600 -o domotic ~/enphase.token /etc/domotic/enphase.token && rm ~/enphase.token
+sudo cp config/config.example.toml /etc/domotic/controller/config.toml
+sudo cp deploy/domotic.service /etc/systemd/system/
+sudo systemctl daemon-reload
+sudo systemctl enable --now domotic
+```
+
+`UV_PYTHON_DOWNLOADS=never` impose le Python du système. Un Python téléchargé
+par uv irait dans un dossier personnel, que l'utilisateur `domotic` ne pourrait
+pas forcément lire.
+
+## 8. Vérifier
+
+```bash
+timedatectl                       # System clock synchronized: yes
+systemctl status domotic          # active (running)
+journalctl -u domotic -n 20       # « SIMULATION »
+sqlite3 -readonly /var/lib/domotic/journal.sqlite \
+  "select ts_utc, pv_w, tempo, on_wanted, reason, error from tick order by ts_utc desc limit 5"
+```
+
+On attend une ligne par minute, avec `error` vide. Les heures du journal SQLite
+sont en UTC.
+
+Le journal système (`journalctl`) est gardé en mémoire (`Storage=volatile`) :
+il est perdu à chaque redémarrage. Le journal SQLite, lui, est conservé.
+
+État relevé le 2026-12-20 entre 12h07 et 12h47 :
+
+| Contrôle | Résultat |
+|---|---|
+| Service actif et activé au démarrage, aucun redémarrage intempestif | OK |
+| Heure synchronisée, fuseau Europe/Paris | OK |
+| Lecture Enphase (1336 à 1458 W) et Tempo (bleu) | OK, aucune erreur sur les 43 premiers cycles |
+| Code du Pi identique à celui du portable | OK |
+| Alimentation (`vcgencmd get_throttled` = `0x0`), température 38 °C | OK |
+| Reprise automatique après un redémarrage du Pi (12h46) | OK : service lancé 43 s après le démarrage, dès l'heure NTP obtenue ; journal conservé |
+| Réservation DHCP dans la box | OK |
+
+Pour refaire le test de reprise : `sudo reboot`, attendre deux minutes, puis relancer les
+commandes ci-dessus. De nouvelles lignes doivent apparaître sans intervention.
+
+## 9. Exploitation
+
+**Mettre à jour le code.** Lancer les tests, refaire le `rsync` du §6, puis :
+
+```bash
+ssh -t domotic-pi 'cd /opt/domotic && UV_PYTHON_DOWNLOADS=never uv sync --frozen --no-dev --extra web && sudo systemctl restart domotic'
+```
+
+Si `deploy/domotic.service` a changé, le recopier et lancer
+`sudo systemctl daemon-reload` avant le redémarrage du service.
+
+**Passer à la version du 2026-12-20 (heures creuses, prix, NTP).** Fait le
+2026-12-20 à 19h55 ; l'ancienne version est gardée sur le Pi dans `~/avant-maj`. Le fichier de
+configuration change de format : `on_threshold_w` et `off_threshold_w`
+disparaissent, de nouvelles sections apparaissent. L'installer avant de redémarrer.
+Après le `rsync`, sur le Pi :
+
+```bash
+diff /etc/domotic/controller/config.toml /opt/domotic/config/config.example.toml
+sudo cp -p /etc/domotic/controller/config.toml ~/config-avant.toml
+sudo install -m 644 -o domotic-web /opt/domotic/config/config.example.toml /etc/domotic/controller/config.toml
+# Reporter les réglages faits sur le Pi (retry_s = 3600 au 2026-12-20).
+sudo cp /opt/domotic/deploy/domotic.service /etc/systemd/system/ && sudo systemctl daemon-reload
+sudo systemctl restart domotic && sudo systemctl restart domotic-web
+```
+
+En attendant le redémarrage, l'ancien contrôleur refuse le nouveau fichier et garde
+sa configuration. Pour revenir en arrière : remettre l'ancien code et
+`config-avant.toml`.
+
+**Passer à la version « temps de chauffe ».** Fait le 2026-12-20 à 20h21 ;
+l'ancienne version est gardée sur le Pi dans `~/avant-chauffe`. Deux paramètres s'ajoutent à
+`[water_heater]` : `heating_target_min` et `heating_day_start`. Le nouveau code
+refuse de démarrer sans eux, alors que l'ancien les ignore : compléter
+`config.toml` **avant** de redémarrer les deux services.
+
+**Changer la configuration.** Modifier `/etc/domotic/controller/config.toml` : le
+contrôleur l'applique au cycle suivant, sans redémarrage du service. Une version
+invalide est refusée et signalée dans le journal système ; la précédente reste
+active. Chaque version appliquée est enregistrée dans la table `config` du journal. Le `rsync` ne touche pas à ce fichier.
+
+**Renouveler le jeton Enphase** (avant le 2027-12-06). En obtenir un sur
+`entrez.enphaseenergy.com`, le copier avec le `scp` du §6, puis refaire la ligne
+`sudo install …` du §7. Le service le relit à chaque cycle, sans redémarrage. Il prévient dans
+le journal système 30 jours avant l'expiration.
+
+**Sauvegarder le journal** (depuis le portable) :
+
+```bash
+ssh domotic-pi 'sqlite3 -readonly /var/lib/domotic/journal.sqlite ".backup /tmp/journal.sqlite"'
+scp domotic-pi:/tmp/journal.sqlite ./journal-$(date +%F).sqlite
+```
+
+## 10. Passer en commande réelle
+
+Seulement après le passage de l'électricien.
+
+Shelly relevé le 2026-12-20 : `192.168.1.248` en Ethernet (DHCP), adresse
+réservée dans la box pour sa MAC. Celle-ci figure dans la liste des appareils
+de la box, et dans le champ `mac` de
+`curl http://<ip-shelly>/rpc/Shelly.GetDeviceInfo`. Son modèle déclaré est
+`SPSW-201XE15UL`, et non la référence `…16EU` du [plan, §4](../PLAN.md) ;
+étiquette vérifiée avant la pose, et chauffe du ballon constatée en fermant le
+Shelly depuis son interface web.
+
+Configurer d'abord le Shelly (fait le 2026-12-20, firmware 1.3.3) :
+
+- IP fixe (réservation DHCP sur la box) ;
+- état au démarrage **éteint** (`Switch` → *Power on default* : *Off*) ;
+- entrée SW détachée du relais (`in_mode = detached`) : rien n'y est branché ;
+- point d'accès Wi-Fi (ouvert, sans mot de passe) et Bluetooth coupés ;
+- cloud Shelly désactivé ; mise à jour du firmware faite une fois.
+
+Puis activer la commande (fait le 2026-12-20 à 19h57 ; les tests de l'étape 3 restent à faire) :
+
+1. Dans `/etc/domotic/controller/config.toml`, renseigner `host` dans `[shelly]` et mettre
+   `dry_run = false`.
+2. Lancer `sudo systemctl restart domotic` : le journal système doit afficher
+   « COMMANDE RÉELLE ».
+3. Faire les tests de validation du [plan, §8](../PLAN.md), en commençant par le
+   chien de garde (test n° 5) : **débrancher le câble réseau du Pi** pendant que
+   le Shelly est fermé ; il doit se rouvrir en moins de `watchdog_s`. Un
+   `systemctl stop` ne teste pas le chien de garde : le contrôleur ouvre
+   lui-même le Shelly en s'arrêtant.
+
+## 11. Problèmes rencontrés
+
+| Symptôme | Solution |
+|---|---|
+| Imager s'arrête avec `EGL not available` / `Failed to initialize graphics backend for OpenGL` | `QT_QUICK_BACKEND=software` (§3) |
+| Carte SD non détectée par le lecteur intégré du portable (Realtek RTS525A) | Réinsérer la carte. Elle a été vue au second essai, après désactivation de la veille du lecteur : `echo on \| sudo tee /sys/bus/pci/devices/0000:00:1c.0/power/control /sys/bus/pci/devices/0000:73:00.0/power/control`. Cause non établie : veille ou mauvais contact |
+| Deux adresses IP pour un seul Pi | Ethernet et Wi-Fi actifs en même temps : couper le Wi-Fi (§4) |

@@ -1,0 +1,25 @@
+# Lecture des compteurs Zélec EM380PU (Pi n°2). Copier en zelec.toml et adapter.
+# Câblage : docs/branchement-zelec.md
+
+[zelec]
+chip = "/dev/gpiochip0"    # Raspberry Pi 3
+debounce_ms = 5            # anti-rebond noyau ; une impulsion S0 dure ≥ 30 ms
+report_s = 60              # secondes entre deux enregistrements (perte maximale en cas de coupure)
+timezone = "Europe/Paris"  # l'index journalier repart de zéro à minuit, heure locale
+store = "/var/lib/domotic/zelec.sqlite"  # kWh par jour et par compteur
+
+# pulses_per_kwh : relevé le 2026-12-20 sur la face avant des deux compteurs (« imp/kWh »).
+# max_power_w : puissance au-delà de laquelle une impulsion est un parasite.
+#   Abonnement 3 × 60 A au plus : ~ 41 kW ; panneaux 3 kWc.
+
+[[zelec.meters]]
+name = "consommation"
+gpio = 17                  # broche 11
+pulses_per_kwh = 1000
+max_power_w = 45000
+
+[[zelec.meters]]
+name = "production"
+gpio = 27                  # broche 13
+pulses_per_kwh = 1000
+max_power_w = 4000

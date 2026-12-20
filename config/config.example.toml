@@ -1,0 +1,70 @@
+# Configuration du contrôleur. Copier en config.toml (non versionné) et adapter.
+# Le contenu exact de ce fichier est enregistré dans le journal (table config),
+# relié à chaque décision par son empreinte.
+
+[site]
+timezone = "Europe/Paris"
+
+[enphase]
+host = "192.168.1.249"                     # Envoy-S-Standard-EU, firmware D8.2.4264
+token_file = "/etc/domotic/enphase.token"  # jeton propriétaire (entrez.enphaseenergy.com)
+
+[tempo]
+url = "https://www.api-couleur-tempo.fr/api/jourTempo/today"
+tomorrow_url = "https://www.api-couleur-tempo.fr/api/jourTempo/tomorrow"  # affichage seulement
+retry_s = 900                              # secondes entre deux essais tant que la couleur est inconnue
+# Contingents annuels, et jours passés à la date du relevé (incluse). Les jours
+# suivants sont comptés dans le journal. Remise à zéro automatique le 1er septembre.
+# Relevé : https://www.api-couleur-tempo.fr/api/stats
+white_days_total = 43                      # jours par an
+red_days_total = 22                        # jours par an
+count_date = 2026-12-20
+white_days_at_count = 18                   # jours
+red_days_at_count = 4                      # jours
+
+[prices]
+# Prix d'achat en centimes d'euro TTC par kWh, relevés le 2026-12-20. La vente n'est pas comptée.
+blue_offpeak = 13.56
+blue_peak = 16.54
+white_offpeak = 15.36
+white_peak = 19.21
+red_offpeak = 16.15
+red_peak = 72.95
+
+[ntp]
+# Contrôle de l'heure. Heure non vérifiée : heures pleines supposées, Shelly ouvert.
+server = "fr.pool.ntp.org"
+period_s = 900             # secondes entre deux contrôles ; chaque cycle après un échec
+max_age_min = 30           # minutes sans réponse avant de déclarer l'heure non vérifiée
+max_offset_s = 30          # secondes d'écart tolérées
+
+[manual]
+file = "/etc/domotic/controller/manual.json"  # marche ou arrêt forcé, écrit par l'interface web
+max_on_h = 4               # heures : durée maximale d'une chauffe forcée
+
+[shelly]
+host = "192.168.1.248"                     # Shelly Pro 1, en Ethernet
+channel = 0
+watchdog_s = 300                           # le Shelly se rouvre seul s'il n'est pas relancé
+
+[water_heater]
+# Seuils de production calculés d'après les prix (PLAN §7) :
+#   arrêt = house_load_w + heater_power_w x (1 - prix HC / prix HP) ; marche = arrêt + hysteresis_w
+heater_power_w = 3000      # W, à confirmer sur la plaque du ballon
+house_load_w = 300         # W, reste de la maison : HYPOTHÈSE, à mesurer avec les compteurs Zélec
+hysteresis_w = 400         # W
+offpeak_ranges = ["22:00-06:00"]  # heures creuses, heure locale
+offpeak_margin_min = 10    # minutes retirées au début et à la fin ; au moins watchdog_s
+heating_target_min = 180   # minutes de chauffe voulues par jour, soleil compris ; les heures creuses complètent
+heating_day_start = "06:00"       # heure locale de remise à zéro du temps de chauffe cumulé
+change_interval_min = 15   # minutes : durée minimale en marche, à l'arrêt, et de confirmation de la production
+max_report_age_min = 20    # minutes ; l'Envoy Standard remonte environ toutes les 15 min
+window_start = "09:00"
+window_end = "17:00"
+unknown_tempo_is_red_months = [11, 12, 1, 2, 3]
+
+[run]
+dry_run = true             # true : décide et journalise sans commander le Shelly
+period_s = 60
+http_timeout_s = 10
+journal = "/var/lib/domotic/journal.sqlite"

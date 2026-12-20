@@ -1,0 +1,21 @@
+[Unit]
+Description=Interface web du contrôleur du chauffe-eau
+Wants=network-online.target
+After=network-online.target
+
+[Service]
+Type=simple
+User=domotic-web
+ExecStart=/opt/domotic/.venv/bin/domotic-web --config /etc/domotic/web.toml
+Restart=always
+RestartSec=30
+# Seul dossier accessible en écriture : celui de la configuration du contrôleur.
+ProtectSystem=strict
+ReadWritePaths=/etc/domotic/controller
+InaccessiblePaths=-/etc/domotic/enphase.token
+ProtectHome=true
+PrivateTmp=true
+NoNewPrivileges=true
+
+[Install]
+WantedBy=multi-user.target

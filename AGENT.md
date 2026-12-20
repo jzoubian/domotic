@@ -1,0 +1,87 @@
+# Consignes pour l'agent
+
+Contrôleur solaire du chauffe-eau. Commencer par le [README](README.md)
+(modules, commandes), puis [PLAN.md](PLAN.md) (contexte, décisions, règles) et
+[docs/](docs/) (procédures). Langue du projet : français, pour la doc, les
+commentaires et les commits ; identifiants de code en anglais.
+
+## Statut
+
+*Mis à jour le 2026-12-20. Échéance : arrêt de Monabee vers le 31/12/2026.*
+
+Cette section fait foi pour l'avancement ; le planning du PLAN (§5) est celui
+d'origine.
+
+- [x] Essai en simulation sur le portable
+- [x] Déploiement sur le Raspberry Pi 3 (n°1), en simulation (`dry_run = true`)
+- [x] Interface web : prototype testé sur le portable (panneaux Enlighten et Tempo)
+- [x] Interface web : installée sur le Pi n°1, `http://192.168.1.250:8080` ([docs/interface-web.md](docs/interface-web.md))
+- [x] Relevés dans le tableau : bobine, compteurs Zélec, pas de liaison C1-C2 (PLAN §2)
+- [x] Heures creuses, contrôle NTP, prix, marche et arrêt forcés : testés sur le portable
+- [x] Les mêmes, installés sur le Pi n°1 ([docs/deploiement-pi.md](docs/deploiement-pi.md), §9)
+- [x] Shelly installé, joignable en `192.168.1.248`
+- [x] Smartbee débranché, A2 relié au neutre, sélecteur du contacteur de nouveau fonctionnel (PLAN §6)
+- [x] Configuration du Shelly, firmware 1.3.3
+- [x] Commande réelle activée le 2026-12-20 à 19h57 ([docs/deploiement-pi.md](docs/deploiement-pi.md), §10)
+- [x] Temps de chauffe par jour, complété en fin de nuit (PLAN §7) : installé sur le Pi n°1
+- [ ] Tests de validation (PLAN §8)
+- [ ] Bascule définitive ; BeeNet et Smartbee rangés
+
+Ensuite (v2) : compteurs Zélec sur le Pi n°2. `zelec.py` est écrit et testé sur
+impulsions simulées, pas encore sur le matériel. Autres évolutions : PLAN §9.
+
+**Tenue du statut**
+
+- Quand une étape avance, mettre à jour cette section et sa date, dans le même
+  commit que le travail concerné.
+- Ne cocher une étape matérielle (électricien, Shelly, tests) que si
+  l'utilisateur la confirme ou si un relevé la prouve.
+- Quand une question ouverte du PLAN (§10) est tranchée, y noter la réponse.
+
+## Règles de sûreté
+
+- Toute la chauffe dépend du contrôleur et du Shelly, nuit comprise : pas
+  d'horloge modulaire (décision du 2026-12-20, PLAN §3). Un changement ne doit
+  donc pas pouvoir arrêter la chauffe de nuit sans que cela se voie.
+- Toute incertitude (mesure, Tempo, heure) ouvre le Shelly en mode automatique.
+  Seule la marche forcée passe outre, jours rouges compris ; elle a toujours une
+  durée limitée.
+- Toute fermeture du Shelly passe par le chien de garde `toggle_after`.
+- Demander avant toute action sur l'installation réelle : passer
+  `dry_run = false`, commander le Shelly, modifier ou redémarrer le Pi. La
+  lecture seule (`journalctl`, `sqlite3 -readonly`) est libre.
+- Ne jamais versionner ni afficher le jeton Enphase.
+
+## Code
+
+- La décision (`water_heater.py`) et le comptage (`PulseMeter`) restent purs :
+  ni entrée-sortie, ni lecture de l'horloge. Durées calculées en UTC.
+- Le contrôleur n'utilise que la bibliothèque standard. Toute dépendance
+  ajoutée est justifiée et fixée à une version exacte.
+- Les paramètres vont dans le TOML, pas dans le code. Un nouveau paramètre est
+  ajouté à `config/config.example.toml` avec son unité.
+- Les tests décrivent un comportement physique (scénario de journée, train
+  d'impulsions). Une règle de décision modifiée entraîne son test et le PLAN §7.
+
+## Documentation
+
+Le README reste court : il présente le projet et renvoie ailleurs. Les
+procédures vont dans `docs/`, les décisions et leurs raisons dans `PLAN.md`.
+Chaque information n'a qu'un seul emplacement ; les autres y renvoient.
+
+## Commits
+
+L'agent gère les commits et les crée sans demander, dès qu'un changement est
+complet.
+
+- Avant : `uv run pytest -q` passe, et `git diff` ne contient que le changement
+  voulu. Ne pas embarquer de modifications faites par l'utilisateur sans lien
+  avec la tâche : les lui signaler.
+- Un commit par changement cohérent, code, tests et doc ensemble.
+- Message : `type: résumé en français`, avec les types `feat`, `fix`, `docs`,
+  `test`, `refactor`, `build`, `deploy`. Le corps explique le pourquoi si
+  nécessaire.
+- Directement sur `main` pour un changement simple ; branche, puis rebase et
+  avance rapide, pour un travail en plusieurs étapes. Pas de commit de fusion.
+- Demander avant de pousser vers un dépôt distant ou de réécrire des commits
+  déjà présents sur `main`.
