@@ -10,10 +10,13 @@ reste à la maison : pas de cloud, pas d'abonnement.
 
 ## Comment ça marche
 
-```
- Panneaux solaires ──► passerelle Enphase ──┐
- Couleur Tempo du jour (Internet) ──────────┼──► Raspberry Pi ──► Shelly ──► contacteur ──► ballon
- Heure vérifiée (serveur NTP) ──────────────┘    (décide)        (relais)
+```mermaid
+flowchart LR
+    pv["Panneaux solaires"] --> envoy["Passerelle Enphase"]
+    envoy --> pi["Raspberry Pi<br>(décide)"]
+    tempo["Couleur Tempo du jour<br>(Internet)"] --> pi
+    ntp["Heure vérifiée<br>(serveur NTP)"] --> pi
+    pi --> shelly["Shelly<br>(relais)"] --> contactor["Contacteur"] --> heater["Ballon"]
 ```
 
 Toutes les minutes, le Pi **mesure** la production, la couleur Tempo et l'heure,

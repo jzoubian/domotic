@@ -96,16 +96,18 @@ aussi le fichier de configuration.
 
 Le montage est le même pour chaque compteur :
 
-```
- Raspberry Pi 3                                        Zélec EM380PU
-                                                       (sortie S0)
- 3V3 (broche 1) ──[ 4,7 kΩ ]──┐
-                              │
- GPIO17 (broche 11) ──[1 kΩ]──┼──────── paire torsadée, fil 1 ──── SO+
-                              │                                      │ optocoupleur
-                           [100 nF]   (facultatif)                   │ interne
-                              │                                      │
- GND (broche 9) ──────────────┴──────── paire torsadée, fil 2 ──── SO−
+```mermaid
+flowchart LR
+    subgraph pi["Raspberry Pi 3"]
+        v33["3V3 (broche 1)"] --- r_pull["4,7 kΩ"] --- node((" "))
+        gpio["GPIO17 (broche 11)"] --- r_series["1 kΩ"] --- node
+        node --- cap["100 nF<br>(facultatif)"] --- gnd["GND (broche 9)"]
+    end
+    subgraph meter["Zélec EM380PU (sortie S0)"]
+        so_plus["SO+"] --- opto["optocoupleur<br>interne"] --- so_minus["SO−"]
+    end
+    node -- "paire torsadée, fil 1" --- so_plus
+    gnd -- "paire torsadée, fil 2" --- so_minus
 ```
 
 Pour le compteur « production », c'est le même montage sur GPIO27 (broche 13),

@@ -69,6 +69,12 @@ Le README reste court : il présente le projet et renvoie ailleurs. Les
 procédures vont dans `docs/`, les décisions et leurs raisons dans `PLAN.md`.
 Chaque information n'a qu'un seul emplacement ; les autres y renvoient.
 
+Les schémas (architecture, flux, câblage) sont écrits en Mermaid, dans un bloc
+de code `mermaid`, et non en dessin ASCII. Avant de commiter, vérifier qu'ils
+s'affichent, par exemple en rendant le bloc extrait dans un fichier `.mmd` :
+`nix run nixpkgs#mermaid-cli -- -i schema.mmd -o schema.png` (sous NixOS,
+ajouter `-p` avec un fichier JSON `{"args":["--no-sandbox"]}`).
+
 ## Commits
 
 L'agent gère les commits et les crée sans demander, dès qu'un changement est

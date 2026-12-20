@@ -37,14 +37,16 @@ Ces constats mènent à trois conclusions :
 
 Le Shelly commande seul la bobine du contacteur, la nuit comme le jour.
 
-```
-230V ───── [Shelly Pro 1 (contact sec)] ───── A1  Bobine CT 15378 ── A2 ── N
-                     ▲ HTTP local (RPC)
-              Contrôleur Python (Raspberry Pi 3, service systemd)
-              ├─ Serveur NTP : contrôle de l'heure
-              ├─ Enphase IQ Gateway : production (HTTPS local + jeton)
-              ├─ Couleur Tempo : API (RTE ou service public)
-              └─ Journal : SQLite (mesures, décisions, paramètres)
+```mermaid
+flowchart LR
+    ntp["Serveur NTP"] -- "contrôle de l'heure" --> ctrl
+    envoy["Enphase IQ Gateway"] -- "production<br>(HTTPS local + jeton)" --> ctrl
+    tempo["Couleur Tempo<br>(API RTE ou service public)"] --> ctrl
+    ctrl["Contrôleur Python<br>(Raspberry Pi 3, service systemd)"] -- "mesures, décisions,<br>paramètres" --> journal[("Journal SQLite")]
+    ctrl -- "HTTP local (RPC)" --> shelly
+    subgraph power["Commande de la bobine, 230 V"]
+        phase["Phase 230 V"] --> shelly["Shelly Pro 1<br>(contact sec)"] --> coil["A1 · bobine CT 15378 · A2"] --> neutral["N"]
+    end
 ```
 
 - **Nuit** : en fin d'heures creuses (22h–6h, moins une marge), le contrôleur ferme le Shelly le temps de compléter la chauffe du jour (§7).
