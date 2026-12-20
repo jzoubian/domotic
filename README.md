@@ -49,3 +49,18 @@ sqlite3 journal.sqlite "select ts_utc, pv_w, tempo, on_wanted, reason, error fro
 | `config.py` | Chargement de la configuration TOML |
 | `web/` | Interface web (programme séparé) |
 | `zelec.py` | Compteurs Zélec par impulsions, index journalier (v2) |
+
+## Avertissement
+
+Ce logiciel commande un contacteur de puissance en 230 V. Les travaux dans le
+tableau électrique se font hors tension et relèvent d'un électricien qualifié,
+dans le respect de la norme NF C 15-100. Le logiciel est fourni sans aucune
+garantie : vous restez responsable de votre installation, de son
+fonctionnement et de sa sûreté, y compris si le ballon ne chauffe plus.
+
+Projet personnel, sans lien avec Monabee ni avec Kero.
+
+## Licence
+
+GNU AGPL version 3 ou ultérieure, voir [LICENSE](LICENSE). Copyright © 2026
+Julien Zoubian.

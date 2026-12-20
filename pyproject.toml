@@ -3,6 +3,8 @@ name = "domotic"
 version = "0.1.0"
 description = "Contrôleur local du chauffe-eau : surplus solaire Enphase, Tempo, Shelly"
 requires-python = ">=3.11"
+license = "AGPL-3.0-or-later"
+license-files = ["LICENSE"]
 # Contrôleur : bibliothèque standard uniquement (facile à déployer sur le Pi 3).
 dependencies = []
 
