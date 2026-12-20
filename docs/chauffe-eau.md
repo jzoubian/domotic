@@ -1,0 +1,134 @@
+# Chauffe-eau : fonctionnement et suivi
+
+Ce que fait le contrôleur au fil d'une journée, comment lire ses décisions, où
+le régler et que faire si l'eau est froide. Les règles et leurs raisons sont
+dans le [plan, §7](../PLAN.md) ; le code de la décision est dans
+`src/domotic/water_heater.py`.
+
+## 1. Une journée type
+
+Avec les réglages de `config/config.example.toml` (heure locale) :
+
+| Heure | Ce qui se passe |
+|---|---|
+| 6h00 | Le temps de chauffe cumulé repart de zéro (`heating_day_start`) |
+| 9h00 – 17h00 | Chauffe solaire possible (`window_start`, `window_end`), sauf un jour rouge : le Shelly se ferme quand la production dépasse le seuil de marche sur deux groupes de remontées Enphase, soit 15 min au moins, et se rouvre sous le seuil d'arrêt |
+| 17h00 | Fin de la chauffe solaire, immédiate |
+| 22h10 – 5h50 | Heures creuses, marges de 10 min retirées (`offpeak_ranges`, `offpeak_margin_min`) |
+| fin de nuit | Le Shelly se ferme le temps de compléter les 3 h voulues (`heating_target_min`), et se rouvre à 5h50 |
+
+Début du complément de nuit, selon la chauffe solaire du jour :
+
+| Chauffe solaire | Complément de nuit |
+|---|---|
+| aucune | 2h50 – 5h50 |
+| 1 h | 3h50 – 5h50 |
+| 2 h | 4h50 – 5h50 |
+| 3 h ou plus | aucun |
+
+Le cumul est le temps passé **Shelly fermé**, que le ballon ait chauffé ou que
+son thermostat ait coupé. Il est relu dans le journal : un redémarrage du
+contrôleur ne le perd pas. Le panneau Chauffe-eau de l'interface web affiche le
+cumul et l'heure prévue du complément ([interface web](interface-web.md)).
+
+Chaque jour à 17h, avant toute chauffe de nuit, le cumul est donc le temps de
+chauffe solaire du jour.
+
+## 2. Lire une décision
+
+Chaque cycle, une minute, enregistre la décision (`on_wanted`) et sa raison
+(`reason`) dans la table `tick` du journal. Ce sont les mêmes textes que dans
+l'interface web et dans `journalctl -u domotic`.
+
+| Raison | Shelly | Signification |
+|---|---|---|
+| `chauffe forcée` | fermé | Marche forcée demandée dans l'interface ; elle passe outre tout le reste |
+| `arrêt forcé` | ouvert | Arrêt forcé demandé dans l'interface. Aussi quand `manual.json` est illisible : la colonne `error` commence alors par `manuel:` |
+| `heure non vérifiée (NTP)` | ouvert | Pas de réponse NTP depuis 30 min, ou horloge décalée de plus de 30 s. Ni chauffe de nuit, ni chauffe solaire : voir le §4 |
+| `heures creuses` | fermé | Complément de nuit en cours |
+| `hors plage solaire` | ouvert | Heures pleines hors de 9h – 17h, ou heures creuses avec le cumul atteint ou un complément pas encore commencé |
+| `jour rouge` | ouvert | Heures pleines d'un jour rouge |
+| `couleur Tempo inconnue en période Tempo` | ouvert | Couleur inconnue entre novembre et mars : traitée comme un jour rouge |
+| `production indisponible` | ouvert | Envoy injoignable ou jeton refusé ; détail dans `error` |
+| `donnée Enphase périmée` | ouvert | Dernière remontée des micro-onduleurs vieille de plus de 20 min |
+| `production insuffisante` | ouvert | Production sous le seuil de marche |
+| `production au-dessus du seuil, en attente de confirmation` | ouvert | Seuil de marche franchi, à confirmer par la remontée suivante |
+| `durée minimale d'arrêt non atteinte` | ouvert | Production confirmée, mais le Shelly s'est ouvert il y a moins de 15 min |
+| `production … W confirmée au-dessus du seuil` | fermé | Début de la chauffe solaire |
+| `production suffisante` | fermé | Chauffe solaire en cours |
+| `production basse, durée minimale de marche non atteinte` | fermé | Production sous le seuil d'arrêt, mais la chauffe a commencé il y a moins de 15 min |
+| `production … W sous le seuil d'arrêt` | ouvert | Fin de la chauffe solaire |
+
+Les seuils du jour sont affichés dans le panneau Tarifs de l'interface. Une
+colonne `error` non vide ne change pas toujours la décision : une erreur sur la
+couleur du lendemain, par exemple, ne sert qu'à l'affichage. En revanche, une
+erreur `shelly:` veut dire que la commande n'est pas arrivée ; ce cycle n'est
+pas compté dans le cumul.
+
+**Requêtes utiles** (sur le Pi, en lecture seule ; heures converties en heure
+locale) :
+
+```bash
+J=/var/lib/domotic/journal.sqlite
+
+# Changements d'état récents
+sqlite3 -readonly $J "select datetime(ts_utc,'localtime'), on_wanted, reason from
+  (select *, lag(on_wanted) over (order by ts_utc) as prev from tick)
+  where prev is null or prev != on_wanted order by ts_utc desc limit 20"
+
+# Raisons des dernières 24 h, en minutes
+sqlite3 -readonly $J "select reason, count(*) from tick
+  where ts_utc >= strftime('%Y-%m-%dT%H:%M:%S','now','-1 day') group by reason order by 2 desc"
+
+# Erreurs des dernières 24 h
+sqlite3 -readonly $J "select datetime(ts_utc,'localtime'), error from tick
+  where error is not null and ts_utc >= strftime('%Y-%m-%dT%H:%M:%S','now','-1 day')
+  order by ts_utc desc limit 20"
+```
+
+## 3. Régler
+
+| Réglage | Où | Effet |
+|---|---|---|
+| Temps de chauffe par jour (`heating_target_min`) | Interface, panneau Chauffe-eau | Avance ou recule le début du complément de nuit |
+| Prix d'achat (`[prices]`) | Interface, panneau Tarifs | Déplace les seuils solaires (formule au [plan, §7](../PLAN.md)) |
+| Âge maximal d'une remontée (`max_report_age_min`) | Interface, panneau Enlighten | Au-delà, plus de chauffe solaire |
+| Mois où une couleur inconnue vaut rouge | Interface, panneau Tempo | — |
+| Puissance du ballon, consommation de la maison, hystérésis | `config.toml` | Seuils solaires |
+| Heures creuses et leur marge, plage solaire, début de la journée de chauffe, intervalle entre deux changements | `config.toml` | Horaires de chauffe |
+
+Les unités et les valeurs par défaut sont dans `config/config.example.toml`.
+Sur le Pi, le fichier est `/etc/domotic/controller/config.toml`
+([déploiement, §9](deploiement-pi.md)). Toute nouvelle configuration, depuis
+l'interface ou le fichier, ouvre le Shelly : une chauffe solaire en cours ne
+reprend qu'après 15 min et une nouvelle confirmation ; un complément de nuit
+reprend au cycle suivant.
+
+**Si les heures creuses changent** (contrat, Linky) : modifier
+`offpeak_ranges`, par exemple `["01:00-07:00", "12:30-14:30"]`. Le complément
+de nuit se place à la fin de la dernière plage de la journée de chauffe, et
+remonte sur les plages précédentes si elle ne suffit pas. Garder
+`heating_day_start` à la fin des heures creuses du matin, et
+`offpeak_margin_min` au moins égal à `watchdog_s` (en minutes).
+
+## 4. Pas d'eau chaude le matin
+
+1. **Le complément a-t-il eu lieu ?** Interface, ou première requête du §2 :
+   on attend `heures creuses` à partir de l'heure prévue (2h50 sans soleil).
+2. **Raison `heure non vérifiée (NTP)`** : Internet ou le serveur NTP sont
+   en panne. Lancer une **marche forcée** depuis l'interface (4 h, à
+   renouveler), puis rétablir l'accès à Internet.
+3. **Erreurs `shelly:`** : le Shelly est injoignable. Vérifier qu'il répond,
+   `curl http://192.168.1.248/rpc/Switch.GetStatus?id=0`, et son alimentation.
+4. **Raison `arrêt forcé`** sans demande : vérifier `manual.json` (colonne
+   `error`), puis revenir en automatique dans l'interface.
+5. **Plus rien dans le journal** : le contrôleur est arrêté ou le Pi en panne.
+   `systemctl status domotic`, puis `journalctl -u domotic -n 50`.
+6. **Le Shelly s'est bien fermé** : le ballon, son thermostat ou le
+   contacteur sont en cause. Vérifier que le contacteur colle (voyant,
+   bruit), et la consommation au compteur Zélec.
+
+En dernier recours, et quand Pi et Shelly sont hors service : mettre le
+sélecteur du contacteur sur « 1 ». Le ballon chauffe alors en permanence, heures
+pleines comprises ; le remettre sur « AUTO » dès que possible. Les
+pannes et leurs secours sont résumés au [plan, §3](../PLAN.md).

@@ -13,6 +13,7 @@ Toutes les minutes : mesurer (heure, Enphase, Tempo), décider, commander, journ
 |---|---|
 | [AGENT.md](AGENT.md) | **Avancement du projet** et consignes pour l'agent |
 | [PLAN.md](PLAN.md) | Contexte, architecture, règles de décision, tests de validation |
+| [docs/chauffe-eau.md](docs/chauffe-eau.md) | Journée type, lecture des décisions, réglages, pas d'eau chaude le matin |
 | [docs/deploiement-pi.md](docs/deploiement-pi.md) | Installer et exploiter le Pi, configurer le Shelly, renouveler le jeton Enphase |
 | [docs/interface-web.md](docs/interface-web.md) | Consulter et configurer depuis un navigateur ; installation sur le Pi |
 | [docs/branchement-zelec.md](docs/branchement-zelec.md) | Brancher les compteurs Zélec sur le Pi n°2 (v2) |
