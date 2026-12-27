@@ -92,63 +92,61 @@ GPIO27 (13) ●  ○ (14)
 Ces numéros sont ceux de `config/zelec.example.toml`. Si tu changes de GPIO, change
 aussi le fichier de configuration.
 
-## 5. Schéma
+## 5. Schéma et câblage
 
-Le montage est le même pour chaque compteur :
+La sortie du compteur se comporte comme un interrupteur entre SO+ et SO−. Les
+deux schémas montrent le trajet du courant pour le compteur « consommation » :
+trait épais, le courant passe ; trait fin, c'est relié mais aucun courant ne
+passe ; pointillé, la liaison est coupée ou ne sert qu'à lire la tension.
+
+**Au repos**, l'interrupteur est ouvert, aucun courant ne circule :
 
 ```mermaid
 flowchart LR
-    subgraph pi["Raspberry Pi 3"]
-        v33["Broche 1<br>3,3 V"]
-        gpio["Broche 11<br>GPIO17"]
-        gnd["Broche 9<br>GND"]
-    end
-    subgraph board["Plaque (côté Pi)"]
-        r_pull["Résistance<br>4,7 kΩ"]
-        r_series["Résistance<br>1 kΩ"]
-        sig(["Point SIGNAL<br>(bornier, vis +)"])
-        cap["Condensateur 100 nF<br>(facultatif)"]
-        mass(["Point MASSE<br>(bornier, vis −)"])
-    end
-    subgraph meter["Compteur Zélec (sortie S0)"]
-        so_plus["SO+<br>fil rouge"]
-        opto["Optocoupleur interne<br>(contact fermé à chaque impulsion)"]
-        so_minus["SO−<br>fil noir"]
-    end
-    v33 --- r_pull --- sig
-    gpio --- r_series --- sig
-    sig --- cap --- mass
-    gnd --- mass
-    sig ---|"paire torsadée, fil 1"| so_plus
-    mass ---|"paire torsadée, fil 2"| so_minus
-    so_plus --- opto --- so_minus
-    classDef power fill:#fde0dc,stroke:#c62828,color:#000
-    classDef signal fill:#fff3cd,stroke:#e69100,color:#000
+    v33["3,3 V<br>(broche 1)"] --- r["Résistance<br>4,7 kΩ"] --- sig(["Point SIGNAL<br>3,3 V"])
+    sig -.- sw["Interrupteur du compteur<br>OUVERT"] -.- mass["MASSE<br>(broche 9)"]
+    sig -. "lecture, via 1 kΩ" .-> gpio["GPIO17 lit 1"]
+    classDef high fill:#fde0dc,stroke:#c62828,color:#000
     classDef ground fill:#e0e0e0,stroke:#424242,color:#000
-    class v33 power
-    class gpio,sig,so_plus signal
-    class gnd,mass,so_minus ground
-    linkStyle 0 stroke:#c62828,stroke-width:2px
-    linkStyle 1,2,3,4,7,9 stroke:#e69100,stroke-width:2px
-    linkStyle 5,6,8,10 stroke:#424242,stroke-width:2px
+    class v33,sig,gpio high
+    class mass ground
 ```
 
-Il n'y a que deux points de jonction sur la plaque, à ne jamais relier
-directement entre eux :
+**Pendant une impulsion**, l'interrupteur est fermé, SIGNAL tombe vers 0 V :
 
-- **SIGNAL** (orange) : les deux résistances, le condensateur s'il y en a un,
-  et le fil rouge SO+ y sont soudés ou vissés ensemble. Le 3,3 V et le GPIO n'y
-  arrivent qu'**à travers leur résistance**, jamais en direct. Il y a un point
-  SIGNAL par compteur.
-- **MASSE** (gris) : le GND du Pi, l'autre patte du condensateur et le fil noir
-  SO−. Elle est commune aux deux compteurs.
+```mermaid
+flowchart LR
+    v33["3,3 V<br>(broche 1)"] == "0,7 mA" ==> r["Résistance<br>4,7 kΩ"] ==> sig(["Point SIGNAL<br>environ 0 V"])
+    sig ==> sw["Interrupteur du compteur<br>FERMÉ"] ==> mass["MASSE<br>(broche 9)"]
+    sig -. "lecture, via 1 kΩ" .-> gpio["GPIO17 lit 0"]
+    classDef high fill:#fde0dc,stroke:#c62828,color:#000
+    classDef ground fill:#e0e0e0,stroke:#424242,color:#000
+    class v33 high
+    class sig,gpio,mass ground
+```
 
-Au repos, SIGNAL est à 3,3 V. À chaque impulsion, l'optocoupleur du compteur
-relie SIGNAL à MASSE, et le GPIO voit la tension tomber vers 0 V.
+Ce n'est pas un court-circuit : la résistance de 4,7 kΩ limite le courant à
+3,3 V / 4700 Ω ≈ 0,7 mA. **Ne jamais relier la broche 1 directement au point
+SIGNAL ou à la masse**, sans cette résistance.
 
-Pour le compteur « production », c'est le même montage sur GPIO27 (broche 13),
-avec deux autres résistances, son propre point SIGNAL et une deuxième paire du
-câble.
+### Câblage fil par fil
+
+Chaque compteur a son bornier : la vis + est son point SIGNAL, la vis − est la
+masse. Les couleurs des paires sont un exemple.
+
+| # | De | À | Compteur « consommation » | Compteur « production » |
+|---|---|---|---|---|
+| 1 | Broche 1 (3,3 V) | Résistance 4,7 kΩ, première patte | broche 1 | broche 1 (la même) |
+| 2 | Résistance 4,7 kΩ, seconde patte | Bornier, vis + | bornier 1 | bornier 2 |
+| 3 | GPIO | Résistance 1 kΩ, première patte | broche 11 (GPIO17) | broche 13 (GPIO27) |
+| 4 | Résistance 1 kΩ, seconde patte | Bornier, vis + | bornier 1 | bornier 2 |
+| 5 | Broche 9 (GND) | Bornier, vis − | bornier 1 | bornier 2 (même masse) |
+| 6 | Bornier, vis + | SO+ (fil rouge du compteur) | fil orange | fil vert |
+| 7 | Bornier, vis − | SO− (fil noir du compteur) | fil blanc-orange | fil blanc-vert |
+| 8 | Condensateur 100 nF (facultatif) | Entre vis + et vis − | bornier 1 | bornier 2 |
+
+Chaque compteur a ses propres résistances. Les deux vis + ne sont jamais
+reliées entre elles.
 
 Quelques règles :
 
