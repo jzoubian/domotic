@@ -99,19 +99,56 @@ Le montage est le même pour chaque compteur :
 ```mermaid
 flowchart LR
     subgraph pi["Raspberry Pi 3"]
-        v33["3V3 (broche 1)"] --- r_pull["4,7 kΩ"] --- node((" "))
-        gpio["GPIO17 (broche 11)"] --- r_series["1 kΩ"] --- node
-        node --- cap["100 nF<br>(facultatif)"] --- gnd["GND (broche 9)"]
+        v33["Broche 1<br>3,3 V"]
+        gpio["Broche 11<br>GPIO17"]
+        gnd["Broche 9<br>GND"]
     end
-    subgraph meter["Zélec EM380PU (sortie S0)"]
-        so_plus["SO+"] --- opto["optocoupleur<br>interne"] --- so_minus["SO−"]
+    subgraph board["Plaque (côté Pi)"]
+        r_pull["Résistance<br>4,7 kΩ"]
+        r_series["Résistance<br>1 kΩ"]
+        sig(["Point SIGNAL<br>(bornier, vis +)"])
+        cap["Condensateur 100 nF<br>(facultatif)"]
+        mass(["Point MASSE<br>(bornier, vis −)"])
     end
-    node -- "paire torsadée, fil 1" --- so_plus
-    gnd -- "paire torsadée, fil 2" --- so_minus
+    subgraph meter["Compteur Zélec (sortie S0)"]
+        so_plus["SO+<br>fil rouge"]
+        opto["Optocoupleur interne<br>(contact fermé à chaque impulsion)"]
+        so_minus["SO−<br>fil noir"]
+    end
+    v33 --- r_pull --- sig
+    gpio --- r_series --- sig
+    sig --- cap --- mass
+    gnd --- mass
+    sig ---|"paire torsadée, fil 1"| so_plus
+    mass ---|"paire torsadée, fil 2"| so_minus
+    so_plus --- opto --- so_minus
+    classDef power fill:#fde0dc,stroke:#c62828,color:#000
+    classDef signal fill:#fff3cd,stroke:#e69100,color:#000
+    classDef ground fill:#e0e0e0,stroke:#424242,color:#000
+    class v33 power
+    class gpio,sig,so_plus signal
+    class gnd,mass,so_minus ground
+    linkStyle 0 stroke:#c62828,stroke-width:2px
+    linkStyle 1,2,3,4,7,9 stroke:#e69100,stroke-width:2px
+    linkStyle 5,6,8,10 stroke:#424242,stroke-width:2px
 ```
 
+Il n'y a que deux points de jonction sur la plaque, à ne jamais relier
+directement entre eux :
+
+- **SIGNAL** (orange) : les deux résistances, le condensateur s'il y en a un,
+  et le fil rouge SO+ y sont soudés ou vissés ensemble. Le 3,3 V et le GPIO n'y
+  arrivent qu'**à travers leur résistance**, jamais en direct. Il y a un point
+  SIGNAL par compteur.
+- **MASSE** (gris) : le GND du Pi, l'autre patte du condensateur et le fil noir
+  SO−. Elle est commune aux deux compteurs.
+
+Au repos, SIGNAL est à 3,3 V. À chaque impulsion, l'optocoupleur du compteur
+relie SIGNAL à MASSE, et le GPIO voit la tension tomber vers 0 V.
+
 Pour le compteur « production », c'est le même montage sur GPIO27 (broche 13),
-avec une deuxième paire du câble.
+avec deux autres résistances, son propre point SIGNAL et une deuxième paire du
+câble.
 
 Quelques règles :
 
