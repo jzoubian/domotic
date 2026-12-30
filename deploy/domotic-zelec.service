@@ -1,0 +1,23 @@
+[Unit]
+Description=Lecture des compteurs Zélec (mesure seulement)
+# Pas d'attente de l'heure NTP : les relevés restent en mémoire jusqu'à la synchronisation.
+
+[Service]
+Type=simple
+User=domotic
+# Accès à /dev/gpiochip0 pour ce service seulement, pas pour le contrôleur.
+SupplementaryGroups=gpio
+WorkingDirectory=/opt/domotic
+ExecStart=/opt/domotic/.venv/bin/domotic-zelec --config /etc/domotic/zelec.toml
+Restart=always
+RestartSec=30
+# Même utilisateur et même dossier que domotic.service : StateDirectory ne change pas le propriétaire.
+StateDirectory=domotic
+ProtectSystem=strict
+InaccessiblePaths=-/etc/domotic/enphase.token
+ProtectHome=true
+PrivateTmp=true
+NoNewPrivileges=true
+
+[Install]
+WantedBy=multi-user.target

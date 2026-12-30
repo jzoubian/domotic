@@ -14,11 +14,20 @@ masse. Chaque impulsion donne donc un **front descendant**.
 Les impulsions trop rapprochées pour être physiques (puissance supérieure à
 `max_power_w`) sont rejetées comme parasites.
 
-L'énergie est comptée par jour : `DailyStore` range les impulsions de chaque jour
-local, donc l'index repart de zéro à minuit et survit à un redémarrage.
+Toutes les `report_s` secondes, `Recorder` range les impulsions comptées dans une
+table de relevés : début, durée, énergie. L'énergie d'un jour et la puissance
+moyenne s'en déduisent ; `estimate.py` et l'interface web lisent cette table.
 
-La logique de comptage (`PulseMeter`) est pure et testée ; seule `watch()`
-touche au matériel (bibliothèque `gpiod`, dépendance optionnelle `pi`).
+Le Pi 3 n'a pas d'horloge sauvegardée : après une coupure de courant, son heure
+est fausse jusqu'à la première réponse NTP. Les relevés sont donc datés en temps
+monotone, gardés en mémoire, et convertis en UTC seulement une fois l'heure
+synchronisée. Une écriture en échec (base occupée) est retentée au relevé suivant.
+
+Ce programme mesure seulement : il ne commande rien, et son arrêt ne change
+rien à la chauffe.
+
+La logique de comptage (`PulseMeter`, `Recorder`) est testée sans matériel ; seule
+`watch()` touche aux GPIO (bibliothèque `gpiod`, dépendance optionnelle `pi`).
 """
 
 from __future__ import annotations
@@ -30,15 +39,22 @@ import signal
 import sqlite3
 import time
 import tomllib
-from collections.abc import Callable
+from collections.abc import Callable, Iterable
 from dataclasses import dataclass
-from datetime import date, datetime, timedelta
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
-from zoneinfo import ZoneInfo
 
 log = logging.getLogger("domotic.zelec")
 
 JOULES_PER_KWH = 3.6e6
+
+# Noms des deux compteurs : l'estimation et l'interface web les retrouvent ainsi.
+CONSUMPTION = "consommation"
+PRODUCTION = "production"
+
+# Tampon du noyau, au maximum permis : une écriture lente sur la carte SD ne doit
+# pas faire perdre d'impulsions (plus d'une minute à pleine puissance).
+EVENT_BUFFER = 1024
 
 
 @dataclass(frozen=True)
@@ -93,60 +109,96 @@ class PulseMeter:
         return min(q / self._interval, bound)
 
 
-class DailyStore:
-    """Impulsions par compteur et par jour local (SQLite) ; garde l'historique."""
+@dataclass(frozen=True)
+class Sample:
+    """Énergie comptée par un compteur pendant un intervalle."""
 
-    def __init__(self, path: Path) -> None:
-        path.parent.mkdir(parents=True, exist_ok=True)
-        self.db = sqlite3.connect(path)
-        self.db.execute(
-            "CREATE TABLE IF NOT EXISTS daily ("
-            " day TEXT NOT NULL, meter TEXT NOT NULL, pulses INTEGER NOT NULL, kwh REAL NOT NULL,"
-            " pulses_per_kwh REAL NOT NULL, config_hash TEXT NOT NULL, PRIMARY KEY (day, meter))"
-        )
-
-    def add(self, day: date, spec: MeterSpec, pulses: int, config_hash: str) -> None:
-        self.db.execute(
-            "INSERT INTO daily VALUES (?1, ?2, ?3, ?4, ?5, ?6) ON CONFLICT (day, meter) DO UPDATE SET"
-            " pulses = pulses + ?3, kwh = kwh + ?4, pulses_per_kwh = ?5, config_hash = ?6",
-            (day.isoformat(), spec.name, pulses, pulses / spec.pulses_per_kwh, spec.pulses_per_kwh, config_hash),
-        )
-        self.db.commit()
-
-    def kwh(self, day: date, spec: MeterSpec) -> float:
-        row = self.db.execute(
-            "SELECT kwh FROM daily WHERE day = ? AND meter = ?", (day.isoformat(), spec.name)
-        ).fetchone()
-        return row[0] if row else 0.0
-
-    def close(self) -> None:
-        self.db.close()
-
-
-class DailyIndex:
-    """Index journalier d'un compteur : remis à zéro au changement de jour local."""
-
-    def __init__(self, meter: PulseMeter, store: DailyStore, day: date, config_hash: str) -> None:
-        self.meter = meter
-        self.store = store
-        self.day = day
-        self.config_hash = config_hash
-        self._saved = meter.pulses
-
-    def roll(self, day: date) -> None:
-        """À appeler avant chaque impulsion : range ce qui précède dans le bon jour."""
-        if day != self.day:
-            self.save()
-            self.day = day
-
-    def save(self) -> None:
-        self.store.add(self.day, self.meter.spec, self.meter.pulses - self._saved, self.config_hash)
-        self._saved = self.meter.pulses
+    start: datetime  # UTC
+    duration_s: float
+    wh: float
 
     @property
-    def kwh(self) -> float:
-        unsaved = (self.meter.pulses - self._saved) / self.meter.spec.pulses_per_kwh
-        return self.store.kwh(self.day, self.meter.spec) + unsaved
+    def end(self) -> datetime:
+        return self.start + timedelta(seconds=self.duration_s)
+
+    @property
+    def watts(self) -> float:
+        return self.wh * 3600 / self.duration_s
+
+
+_SCHEMA = """
+CREATE TABLE IF NOT EXISTS config (
+    hash TEXT PRIMARY KEY,
+    toml TEXT NOT NULL,
+    first_seen_utc TEXT NOT NULL
+);
+CREATE TABLE IF NOT EXISTS sample (
+    start_utc TEXT NOT NULL,
+    duration_s REAL NOT NULL,
+    meter TEXT NOT NULL,
+    pulses INTEGER NOT NULL,
+    wh REAL NOT NULL,
+    config_hash TEXT NOT NULL REFERENCES config(hash)
+);
+CREATE INDEX IF NOT EXISTS sample_start ON sample(start_utc);
+"""
+
+
+def open_store(path: Path) -> sqlite3.Connection:
+    path.parent.mkdir(parents=True, exist_ok=True)
+    db = sqlite3.connect(path)
+    db.executescript(_SCHEMA)
+    return db
+
+
+def samples(db: sqlite3.Connection, meter: str, since: datetime, until: datetime) -> list[Sample]:
+    return [
+        Sample(datetime.fromisoformat(start), duration, wh)
+        for start, duration, wh in db.execute(
+            "SELECT start_utc, duration_s, wh FROM sample WHERE start_utc >= ? AND start_utc < ? AND meter = ?"
+            " ORDER BY start_utc", (_iso(since), _iso(until), meter)
+        )
+    ]
+
+
+def _iso(ts: datetime) -> str:
+    # Précision fixe : l'ordre des textes est celui des dates.
+    return ts.isoformat(timespec="milliseconds")
+
+
+class Recorder:
+    """Découpe le comptage en relevés, et les écrit une fois l'heure connue."""
+
+    def __init__(self, meters: Iterable[PulseMeter], db: sqlite3.Connection, config_hash: str,
+                 config_text: str, start: float) -> None:
+        self.meters = tuple(meters)
+        self.db = db
+        self.config = (config_hash, config_text)
+        self._start = start
+        self._counted = {m.spec.name: m.pulses for m in self.meters}
+        self.pending: list[tuple[float, float, MeterSpec, int]] = []
+
+    def cut(self, t: float) -> None:
+        """Termine l'intervalle en cours à l'instant monotone t."""
+        if t <= self._start:
+            return
+        for m in self.meters:
+            self.pending.append((self._start, t - self._start, m.spec, m.pulses - self._counted[m.spec.name]))
+            self._counted[m.spec.name] = m.pulses
+        self._start = t
+
+    def write(self, t: float, now: datetime) -> None:
+        """Écrit les relevés en attente ; `now` (UTC) est l'heure exacte à l'instant t."""
+        config_hash, text = self.config
+        with self.db:  # tout ou rien : en cas d'erreur, les relevés restent en attente
+            self.db.execute("INSERT OR IGNORE INTO config VALUES (?, ?, ?)", (config_hash, text, _iso(now)))
+            self.db.executemany(
+                "INSERT INTO sample VALUES (?, ?, ?, ?, ?, ?)",
+                [(_iso(now - timedelta(seconds=t - start)), duration, spec.name, pulses,
+                  1000 * pulses / spec.pulses_per_kwh, config_hash)
+                 for start, duration, spec, pulses in self.pending],
+            )
+        self.pending.clear()
 
 
 # --- Configuration ----------------------------------------------------------
@@ -159,7 +211,7 @@ class ZelecConfig:
     chip: str
     debounce_ms: float
     report_s: float
-    timezone: ZoneInfo
+    clock_sync_file: Path
     store: Path
     meters: tuple[MeterSpec, ...]
 
@@ -176,8 +228,8 @@ def load_config(path: Path) -> ZelecConfig:
         )
         for m in raw["meters"]
     )
-    if len({m.name for m in meters}) != len(meters):
-        raise ValueError("zelec : deux compteurs du même nom")
+    if sorted(m.name for m in meters) != [CONSUMPTION, PRODUCTION]:
+        raise ValueError(f"zelec : il faut un compteur « {CONSUMPTION} » et un compteur « {PRODUCTION} »")
     if len({m.gpio for m in meters}) != len(meters):
         raise ValueError("zelec : deux compteurs sur le même GPIO")
     cfg = ZelecConfig(
@@ -186,7 +238,7 @@ def load_config(path: Path) -> ZelecConfig:
         chip=raw["chip"],
         debounce_ms=float(raw["debounce_ms"]),
         report_s=float(raw["report_s"]),
-        timezone=ZoneInfo(raw["timezone"]),
+        clock_sync_file=Path(raw["clock_sync_file"]),
         store=Path(raw["store"]),
         meters=meters,
     )
@@ -212,7 +264,8 @@ def watch(cfg: ZelecConfig, on_pulse: Callable[[int, float], None], should_stop:
         debounce_period=timedelta(milliseconds=cfg.debounce_ms),
     )
     offsets = tuple(m.gpio for m in cfg.meters)
-    with gpiod.request_lines(cfg.chip, consumer="domotic-zelec", config={offsets: settings}) as req:
+    with gpiod.request_lines(cfg.chip, consumer="domotic-zelec", config={offsets: settings},
+                             event_buffer_size=EVENT_BUFFER) as req:
         while not should_stop():
             if req.wait_edge_events(timedelta(seconds=1)):
                 for ev in req.read_edge_events():
@@ -227,12 +280,9 @@ def main() -> None:
     logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(message)s")
 
     cfg = load_config(args.config)
-    store = DailyStore(cfg.store)
-
-    def today() -> date:
-        return datetime.now(cfg.timezone).date()
-
-    indexes = {m.gpio: DailyIndex(PulseMeter(m), store, today(), cfg.hash) for m in cfg.meters}
+    db = open_store(cfg.store)
+    meters = {m.gpio: PulseMeter(m) for m in cfg.meters}
+    recorder = Recorder(meters.values(), db, cfg.hash, cfg.text, time.monotonic())
     log.info("démarrage, config %s, %s", cfg.hash, ", ".join(f"{m.name}=GPIO{m.gpio}" for m in cfg.meters))
 
     stop = False
@@ -247,37 +297,44 @@ def main() -> None:
     next_report = time.monotonic() + cfg.report_s
 
     def on_pulse(gpio: int, t: float) -> None:
-        index = indexes[gpio]
-        index.roll(today())
-        if not index.meter.pulse(t):
+        if not meters[gpio].pulse(t):
             log.warning("impulsion rejetée sur GPIO%d (trop rapprochée : parasite ?)", gpio)
 
     def should_stop() -> bool:
         # Appelé à chaque tour de boucle, au moins une fois par seconde :
-        # le rapport sort même sans impulsion (puissance qui retombe).
+        # le relevé sort même sans impulsion.
         nonlocal next_report
         now = time.monotonic()
         if now >= next_report:
-            for index in indexes.values():
-                index.roll(today())
-                index.save()
-            _report(indexes.values(), now)
+            _save(cfg, recorder)
+            _report(meters.values(), now)
             next_report = now + cfg.report_s
         return stop
 
     try:
         watch(cfg, on_pulse, should_stop)
     finally:
-        for index in indexes.values():
-            index.save()
-        store.close()
+        _save(cfg, recorder)
+        db.close()
 
 
-def _report(indexes, now: float) -> None:
-    for index in indexes:
-        m = index.meter
+def _save(cfg: ZelecConfig, recorder: Recorder) -> None:
+    recorder.cut(time.monotonic())
+    if not cfg.clock_sync_file.exists():
+        log.warning("heure pas encore synchronisée : %d relevés en attente", len(recorder.pending))
+        return
+    try:
+        recorder.write(time.monotonic(), datetime.now(timezone.utc))
+    except sqlite3.Error as exc:
+        log.warning("écriture impossible, %d relevés en attente : %s", len(recorder.pending), exc)
+
+
+def _report(meters: Iterable[PulseMeter], now: float) -> None:
+    for m in meters:
         p = m.power_w(now)
-        log.info(
-            "%s : %s W, %.3f kWh aujourd'hui (depuis le démarrage : %d impulsions, %d rejetées)",
-            m.spec.name, "?" if p is None else f"{p:.0f}", index.kwh, m.pulses, m.rejected,
-        )
+        log.info("%s : %s W (depuis le démarrage : %.3f kWh, %d impulsions, %d rejetées)",
+                 m.spec.name, "?" if p is None else f"{p:.0f}", m.energy_kwh, m.pulses, m.rejected)
+
+
+if __name__ == "__main__":
+    main()

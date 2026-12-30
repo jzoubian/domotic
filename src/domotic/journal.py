@@ -55,12 +55,13 @@ CREATE INDEX IF NOT EXISTS clock_check_ts ON clock_check(ts_utc);
 """
 
 
-def heated(db: sqlite3.Connection, since: datetime, now: datetime, period_s: float, dry_run: bool) -> timedelta:
-    """Temps passé Shelly fermé depuis `since`, d'après les cycles enregistrés.
+def closed_periods(db: sqlite3.Connection, since: datetime, now: datetime, period_s: float,
+                   dry_run: bool) -> list[tuple[datetime, datetime]]:
+    """Périodes où le Shelly était fermé depuis `since`, d'après les cycles enregistrés.
 
-    En cas de doute on compte moins, donc on chauffe plus : un cycle dont la
-    commande a échoué ne compte pas, et un cycle sans suite (contrôleur arrêté)
-    compte au plus deux périodes. Une simulation ne compte que ses propres cycles.
+    Un cycle dont la commande a échoué ne compte pas, et un cycle sans suite
+    (contrôleur arrêté) compte au plus deux périodes. Une simulation ne compte que
+    ses propres cycles.
     """
     rows = db.execute(
         "SELECT ts_utc, on_wanted AND dry_run = ? AND coalesce(error, '') NOT LIKE '%shelly: %'"
@@ -69,7 +70,21 @@ def heated(db: sqlite3.Connection, since: datetime, now: datetime, period_s: flo
     ).fetchall()
     times = [datetime.fromisoformat(ts) for ts, _ in rows] + [now]
     longest = timedelta(seconds=2 * period_s)
-    return sum((min(end - start, longest) for (_, on), start, end in zip(rows, times, times[1:]) if on), timedelta())
+    periods: list[tuple[datetime, datetime]] = []
+    for (_, on), start, following in zip(rows, times, times[1:]):
+        if not on:
+            continue
+        end = min(following, start + longest)
+        if periods and periods[-1][1] == start:
+            periods[-1] = (periods[-1][0], end)
+        else:
+            periods.append((start, end))
+    return periods
+
+
+def heated(db: sqlite3.Connection, since: datetime, now: datetime, period_s: float, dry_run: bool) -> timedelta:
+    """Temps passé Shelly fermé. En cas de doute on compte moins, donc on chauffe plus."""
+    return sum((end - start for start, end in closed_periods(db, since, now, period_s, dry_run)), timedelta())
 
 
 class Journal:

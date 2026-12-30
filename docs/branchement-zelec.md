@@ -1,7 +1,7 @@
 # Brancher les compteurs Zélec EM380PU sur le Raspberry Pi
 
 Ce guide explique comment lire les deux compteurs Zélec (consommation et production) par
-leur sortie impulsions, sur le Pi n°2, avec le module `domotic.zelec`.
+leur sortie impulsions, sur le Pi n°1, avec le module `domotic.zelec`.
 
 > **Sécurité.** Les compteurs sont dans le tableau électrique, à côté du 230 V.
 > Le travail dans le tableau (repérage, débranchement du Smartbee, passage du
@@ -42,7 +42,6 @@ Par exemple, à 1000 imp/kWh, le ballon de 3 kW donne une impulsion toutes les
 | 1 | Câble réseau Cat 5e/6 **monobrin**, longueur selon la distance | 1 paire torsadée par compteur |
 | 4 | Connecteur à levier 2 pôles (type Wago 221) | Raccorde les fils rouge et noir des compteurs au câble |
 | 1 | Boîtier isolant pour la plaque et le Pi | Aucun contact possible avec le tableau |
-| 1 | Pi n°2 complet : alimentation 5,1 V 2,5 A, microSD, réseau | Lecture |
 
 Outils : multimètre, fer à souder, étiquettes (les deux compteurs ont les mêmes
 couleurs de fils). Pour un premier essai sans souder : une plaque d'essai à
@@ -61,8 +60,7 @@ Relevé du 2026-12-20 :
 | Repères des bornes impulsions (SO+ / SO−, ou numéros) | fil rouge SO+, fil noir SO− | fil rouge SO+, fil noir SO− |
 | Tension continue entre SO+ et SO− | 1,88 V | 1,88 V |
 
-L'index affiché n'est pas relevé : le programme tient son propre index, remis à
-zéro chaque jour à minuit.
+L'index affiché n'est pas relevé : le programme fait son propre décompte, minute par minute.
 
 Les 1,88 V sont la tension que le Smartbee met sur la boucle ; le compteur n'en
 produit pas. Cette valeur confirme que le rouge est le +. Elle ne sert pas au montage : une fois le Smartbee débranché, c'est le Pi qui
@@ -160,7 +158,7 @@ Quelques règles :
 ## 6. Branchement, étape par étape
 
 1. **Essai sur table, avant d'aller au tableau.** Câble les résistances sur le
-   Pi sans compteur, installe le logiciel (§7) et lance `domotic-zelec`.
+   Pi sans compteur, installe le logiciel (§7) et suis `journalctl -fu domotic-zelec`.
    Relie brièvement le fil SO+ à la masse avec un bout de fil : une impulsion
    doit être comptée, et parfois rejetée à cause des rebonds du contact. Le
    compteur réel ne rebondit pas.
@@ -169,11 +167,14 @@ Quelques règles :
    en place, sans toucher aux bornes des compteurs.
 3. Raccorder chaque paire torsadée avec les connecteurs à levier : fil rouge
    (SO+) vers l'entrée GPIO, fil noir (SO−) vers la masse.
-4. Remettre sous tension, **Pi encore débranché**. Mesurer chaque paire au
+4. Arrêter le Pi n°1 **en journée, hors chauffe** (`sudo poweroff`), puis le
+   débrancher : plus aucune chauffe automatique tant qu'il est éteint. Le rallumer
+   avant 22h.
+5. Remettre le tableau sous tension, **Pi encore débranché**. Mesurer chaque paire au
    multimètre, en continu et en alternatif : on doit lire environ 0 V. Toute
    autre valeur signale un mauvais fil : ne pas brancher le Pi. Sinon, relier la
    plaque au Pi et l'allumer.
-5. Au multimètre, mesurer entre GPIO17 et GND sans charge sur le compteur : on
+6. Au multimètre, mesurer entre GPIO17 et GND sans charge sur le compteur : on
    doit lire environ 3,3 V. Pendant une impulsion (LED du compteur allumée),
    la tension descend vers 0 V. C'est trop bref pour un multimètre, alors on
    vérifie plutôt avec le logiciel.
@@ -184,25 +185,44 @@ On fait la bascule quand le Smartbee est retiré.
 
 ## 7. Logiciel
 
-Sur le Pi n°2 (Raspberry Pi OS Lite 64 bits), avec le dépôt installé comme
-indiqué dans [deploiement-pi.md](deploiement-pi.md) (§5 et §6) :
+Deux programmes, séparés du contrôleur. Ils **mesurent seulement** : leur arrêt
+ne change rien à la chauffe.
+
+| Programme | Rôle | Lancement |
+|---|---|---|
+| `domotic-zelec` | Compte les impulsions, écrit un relevé par compteur et par minute dans `zelec.sqlite` | service permanent |
+| `domotic-estimate` | Estime la puissance du ballon et son temps de chauffe, prévoit le seuil solaire ; écrit `estimate.sqlite` (méthode : [PLAN, §7](../PLAN.md)) | chaque jour à 6h |
+
+Copier le projet ([déploiement, §6](deploiement-pi.md)), puis sur le Pi n°1 :
 
 ```bash
-cd /opt/domotic && sudo uv sync --frozen --no-dev --extra pi   # gpiod 2.6.0, version fixée
+cd /opt/domotic
+# Les deux extras ensemble : « --extra pi » seul désinstallerait ceux de l'interface web.
+UV_PYTHON_DOWNLOADS=never uv sync --frozen --no-dev --extra web --extra pi
 sudo cp config/zelec.example.toml /etc/domotic/zelec.toml
-sudo usermod -aG gpio domotic                                  # accès à /dev/gpiochip0
-sudo install -d -o domotic /var/lib/domotic                    # index journaliers
-sudo -u domotic /opt/domotic/.venv/bin/domotic-zelec --config /etc/domotic/zelec.toml
+sudo cp deploy/domotic-zelec.service deploy/domotic-estimate.service deploy/domotic-estimate.timer /etc/systemd/system/
+sudo systemctl daemon-reload
+sudo systemctl enable --now domotic-zelec domotic-estimate.timer
 ```
 
-Toutes les `report_s` secondes, le programme affiche par compteur la puissance,
-l'énergie du jour, le nombre d'impulsions et le nombre d'impulsions rejetées. Il
-enregistre aussi les kWh du jour dans `zelec.sqlite`, une ligne par jour et par
-compteur :
+Pour l'interface web, ajouter `zelec_config = "/etc/domotic/zelec.toml"` à la
+section `[web]` de `/etc/domotic/web.toml`, puis
+`sudo systemctl restart domotic-web`. Le contrôleur n'a pas besoin de redémarrer.
+
+Vérifier :
 
 ```bash
-sqlite3 -readonly /var/lib/domotic/zelec.sqlite "select day, meter, kwh from daily order by day desc limit 10"
+journalctl -u domotic-zelec -n 10      # puissance, impulsions comptées et rejetées, chaque minute
+systemctl list-timers domotic-estimate.timer
+sqlite3 -readonly /var/lib/domotic/zelec.sqlite \
+  "select datetime(start_utc,'localtime'), meter, pulses from sample order by start_utc desc limit 6"
+# kWh par jour
+sqlite3 -readonly /var/lib/domotic/zelec.sqlite \
+  "select date(start_utc,'localtime') d, meter, round(sum(wh)/1000,2) from sample group by d, meter order by d desc limit 10"
 ```
+
+`sudo systemctl start domotic-estimate` relance l'estimation à tout moment. Elle
+recalcule les 30 derniers jours et la prévision du jour, sans doublon.
 
 ## 8. Validation
 
@@ -212,8 +232,9 @@ sqlite3 -readonly /var/lib/domotic/zelec.sqlite "select day, meter, kwh from dai
 | 2 | Compter les clignotements de la LED du compteur pendant 1 min | Même nombre d'impulsions que le programme |
 | 3 | Après 24 h, comparer l'écart d'index affiché sur le compteur | Écart d'index = somme des kWh enregistrés sur la période |
 | 4 | Panneaux en production | Compteur « production » proche de la valeur Enphase. Attention : l'Envoy est en retard de 15 min au plus |
-| 5 | Nuit | Compteur « production » qui tombe vers 0 W |
-| 6 | 24 h de fonctionnement | `rejetées` = 0, sinon il y a des parasites : ajouter le condensateur ou éloigner le câble |
+| 5 | Milieu de journée, production supérieure à la consommation | « consommation » ne varie pas quand la production varie. Sinon ce compteur est sur l'arrivée et voit les échanges avec le réseau : la chauffe solaire estimée serait fausse |
+| 6 | Nuit | Compteur « production » qui tombe vers 0 W |
+| 7 | 24 h de fonctionnement | `rejetées` = 0, sinon il y a des parasites : ajouter le condensateur ou éloigner le câble |
 
 ## 9. Dépannage
 
@@ -223,14 +244,15 @@ sqlite3 -readonly /var/lib/domotic/zelec.sqlite "select day, meter, kwh from dai
 | Le GPIO reste à 0 en permanence | Optocoupleur toujours passant (polarité inversée sur certains modèles) ou court-circuit dans le câble |
 | Puissance 10× ou 100× trop forte ou trop faible | `pulses_per_kwh` faux dans `zelec.toml` |
 | Impulsions rejetées en nombre | Parasites sur le câble : ajouter le 100 nF, utiliser une paire torsadée, éloigner le câble de la puissance |
-| `Permission denied` sur `/dev/gpiochip0` | L'utilisateur n'est pas dans le groupe `gpio` |
+| `Permission denied` sur `/dev/gpiochip0` | Lancement à la main sans le groupe `gpio` : passer par le service, qui l'ajoute |
 
 ## 10. Limites actuelles
 
 - Les impulsions émises pendant que le Pi est arrêté sont perdues, ainsi que
   celles de la dernière minute en cas de coupure de courant.
+- Après une coupure de courant, les relevés restent en mémoire jusqu'à la réponse
+  d'un serveur NTP : une seconde coupure avant cette réponse les perd.
 - Une sortie S0 ne donne pas le sens du courant. Chaque compteur mesure ce que
-  son câblage lui fait voir (voir le relevé du §3).
-- Les valeurs restent sur le Pi n°2. Leur transmission au contrôleur et à
-  l'interface web (MQTT ou journal SQLite) reste à faire (PLAN §9,
-  point 2).
+  son câblage lui fait voir : le test 5 du §8 dit si « consommation » est bien
+  celle de la maison.
+- Les prévisions sont affichées, pas appliquées (PLAN §9, point 2).

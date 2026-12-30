@@ -1,0 +1,16 @@
+[Unit]
+Description=Estimation quotidienne du chauffe-eau (n'agit pas sur le contrôleur)
+
+[Service]
+Type=oneshot
+User=domotic
+WorkingDirectory=/opt/domotic
+ExecStart=/opt/domotic/.venv/bin/domotic-estimate --config /etc/domotic/zelec.toml
+# Le contrôleur et le comptage des impulsions passent d'abord.
+Nice=10
+StateDirectory=domotic
+ProtectSystem=strict
+InaccessiblePaths=-/etc/domotic/enphase.token
+ProtectHome=true
+PrivateTmp=true
+NoNewPrivileges=true

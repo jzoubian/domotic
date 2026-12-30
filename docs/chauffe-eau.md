@@ -34,6 +34,10 @@ cumul et l'heure prévue du complément ([interface web](interface-web.md)).
 Chaque jour à 17h, avant toute chauffe de nuit, le cumul est donc le temps de
 chauffe solaire du jour.
 
+Le temps de chauffe **effectif**, thermostat compris, est estimé à part d'après le
+compteur de consommation (méthode : [plan, §7](../PLAN.md)). Il est affiché pour
+comparaison, sans effet sur les décisions.
+
 ## 2. Lire une décision
 
 Chaque cycle, une minute, enregistre la décision (`on_wanted`) et sa raison
@@ -93,7 +97,7 @@ sqlite3 -readonly $J "select datetime(ts_utc,'localtime'), error from tick
 |---|---|---|
 | Temps de chauffe par jour (`heating_target_min`) | Interface, panneau Chauffe-eau | Limite la chauffe solaire du jour, et avance ou recule le début du complément de nuit |
 | Prix d'achat (`[prices]`) | Interface, panneau Tarifs | Déplace les seuils solaires (formule au [plan, §7](../PLAN.md)) |
-| Âge maximal d'une remontée (`max_report_age_min`) | Interface, panneau Enlighten | Au-delà, plus de chauffe solaire |
+| Âge maximal d'une remontée (`max_report_age_min`) | Interface, panneau Suivi | Au-delà, plus de chauffe solaire |
 | Mois où une couleur inconnue vaut rouge | Interface, panneau Tempo | — |
 | Puissance du ballon, consommation de la maison, hystérésis | `config.toml` | Seuils solaires |
 | Heures creuses et leur marge, plage solaire, début de la journée de chauffe, intervalle entre deux changements | `config.toml` | Horaires de chauffe |

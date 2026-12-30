@@ -103,7 +103,7 @@ scp -p ~/.config/enphase.token domotic-pi:enphase.token
 
 ```bash
 cd /opt/domotic
-UV_PYTHON_DOWNLOADS=never uv sync --frozen --no-dev --extra web
+UV_PYTHON_DOWNLOADS=never uv sync --frozen --no-dev --extra web --extra pi
 sudo install -m 600 -o domotic ~/enphase.token /etc/domotic/enphase.token && rm ~/enphase.token
 sudo cp config/config.example.toml /etc/domotic/controller/config.toml
 sudo cp deploy/domotic.service /etc/systemd/system/
@@ -151,7 +151,7 @@ commandes ci-dessus. De nouvelles lignes doivent apparaître sans intervention.
 **Mettre à jour le code.** Lancer les tests, refaire le `rsync` du §6, puis :
 
 ```bash
-ssh -t domotic-pi 'cd /opt/domotic && UV_PYTHON_DOWNLOADS=never uv sync --frozen --no-dev --extra web && sudo systemctl restart domotic'
+ssh -t domotic-pi 'cd /opt/domotic && UV_PYTHON_DOWNLOADS=never uv sync --frozen --no-dev --extra web --extra pi && sudo systemctl restart domotic'
 ```
 
 Si `deploy/domotic.service` a changé, le recopier et lancer
@@ -186,6 +186,10 @@ refuse de démarrer sans eux, alors que l'ancien les ignore : compléter
 2026-12-30 à 10h52 ; l'ancienne version est gardée sur le Pi dans
 `~/avant-arret-solaire`. La configuration ne change pas. Redémarrer les deux
 services.
+
+**Ajouter les compteurs Zélec.** Procédure dans
+[branchement-zelec.md](branchement-zelec.md), §7. `uv sync` désinstalle les extras
+qu'on ne lui cite pas : garder `--extra web --extra pi` à chaque mise à jour.
 
 **Changer la configuration.** Modifier `/etc/domotic/controller/config.toml` : le
 contrôleur l'applique au cycle suivant, sans redémarrage du service. Une version

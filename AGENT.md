@@ -29,8 +29,14 @@ d'origine.
 - [ ] Tests de validation (PLAN §8)
 - [ ] Bascule définitive ; BeeNet et Smartbee rangés
 
-Ensuite (v2) : compteurs Zélec sur le Pi n°2. `zelec.py` est écrit et testé sur
-impulsions simulées, pas encore sur le matériel. Autres évolutions : PLAN §9.
+Ensuite (v2), compteurs Zélec sur le Pi n°1, en mesure seulement :
+
+- [x] Lecture, estimation du chauffe-eau et panneau Suivi : testés sur le portable, impulsions simulées
+- [ ] Câblage et installation sur le Pi n°1 ([docs/branchement-zelec.md](docs/branchement-zelec.md))
+- [ ] Validation du compteur « consommation » (même guide, §8, test 5)
+- [ ] Décision d'appliquer ou non les prévisions (PLAN §7)
+
+Autres évolutions : PLAN §9.
 
 **Tenue du statut**
 
@@ -57,7 +63,8 @@ impulsions simulées, pas encore sur le matériel. Autres évolutions : PLAN §9
 ## Code
 
 - La décision (`water_heater.py`) et le comptage (`PulseMeter`) restent purs :
-  ni entrée-sortie, ni lecture de l'horloge. Durées calculées en UTC.
+  ni entrée-sortie, ni lecture de l'horloge. De même `measure_day` et `predict`
+  (`estimate.py`). Durées calculées en UTC.
 - Le contrôleur n'utilise que la bibliothèque standard. Toute dépendance
   ajoutée est justifiée et fixée à une version exacte.
 - Les paramètres vont dans le TOML, pas dans le code. Un nouveau paramètre est

@@ -9,7 +9,7 @@ license-files = ["LICENSE"]
 dependencies = []
 
 [project.optional-dependencies]
-# Lecture des GPIO (compteurs Zélec, Pi n°2) : uv sync --extra pi
+# Lecture des GPIO (compteurs Zélec) : uv sync --extra pi
 pi = ["gpiod==2.6.0"]
 # Interface web : modifier le TOML en gardant ses commentaires (uv sync --extra web)
 web = [
@@ -19,6 +19,7 @@ web = [
 [project.scripts]
 domotic = "domotic.main:main"
 domotic-zelec = "domotic.zelec:main"
+domotic-estimate = "domotic.estimate:main"
 domotic-web = "domotic.web.server:main"
 
 [dependency-groups]

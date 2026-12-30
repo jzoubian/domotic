@@ -1,11 +1,12 @@
 """Comptage des impulsions Zélec : énergie et puissance à partir de trains d'impulsions simulés."""
 
-from datetime import date
+import sqlite3
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
 import pytest
 
-from domotic.zelec import DailyIndex, DailyStore, MeterSpec, PulseMeter, load_config
+from domotic.zelec import MeterSpec, PulseMeter, Recorder, load_config, open_store, samples
 
 SPEC = MeterSpec(name="consommation", gpio=17, pulses_per_kwh=1000, max_power_w=45000)
 
@@ -76,23 +77,58 @@ def test_debounce_longer_than_real_pulses_is_refused(tmp_path):
         load_config(bad)
 
 
-def test_daily_index_restarts_at_midnight_and_survives_a_reboot(tmp_path):
-    monday, tuesday = date(2026, 12, 21), date(2026, 12, 22)
-    store = DailyStore(tmp_path / "zelec.sqlite")
-    index = DailyIndex(PulseMeter(SPEC), store, monday, "abc")
-    train(index.meter, 3000, 1500)
-    assert index.kwh == pytest.approx(1.5)
-    index.save()
-    assert index.kwh == pytest.approx(1.5)  # enregistré, pas compté deux fois
+T0 = datetime(2026, 12, 21, 5, tzinfo=timezone.utc)
 
-    # Redémarrage du Pi dans la journée : on reprend l'index là où il était.
-    index = DailyIndex(PulseMeter(SPEC), store, monday, "abc")
-    train(index.meter, 3000, 500)
-    assert index.kwh == pytest.approx(2.0)
 
-    index.roll(tuesday)
-    assert index.kwh == 0
-    train(index.meter, 3000, 100, t0=1e6)
-    assert index.kwh == pytest.approx(0.1)
-    assert store.kwh(monday, SPEC) == pytest.approx(2.0)  # la veille reste dans l'historique
-    store.close()
+def recorder(db, meter, start=0.0):
+    return Recorder([meter], db, "abc", "", start)
+
+
+def test_samples_give_the_power_of_each_minute(tmp_path):
+    db = open_store(tmp_path / "zelec.sqlite")
+    meter = PulseMeter(SPEC)
+    rec = recorder(db, meter)
+    train(meter, 3000, 50)  # 1 min de ballon, puis plus rien
+    rec.cut(60.0)
+    rec.cut(120.0)
+    rec.write(120.0, T0)
+    first, second = samples(db, "consommation", T0 - timedelta(hours=1), T0)
+    assert (first.start, first.end) == (T0 - timedelta(minutes=2), T0 - timedelta(minutes=1))
+    assert (first.watts, second.watts) == (pytest.approx(3000), 0)
+    db.close()
+
+
+def test_pulses_counted_before_the_clock_is_known_are_dated_afterwards(tmp_path):
+    # Retour du courant sans Internet : l'heure n'arrive que 2 h après le démarrage.
+    db = open_store(tmp_path / "zelec.sqlite")
+    meter = PulseMeter(SPEC)
+    rec = recorder(db, meter)
+    train(meter, 3000, 100)
+    rec.cut(120.0)
+    rec.cut(7200.0)
+    rec.write(7200.0, T0)
+    first = samples(db, "consommation", T0 - timedelta(days=1), T0)[0]
+    assert first.start == T0 - timedelta(hours=2) and first.wh == 100
+    db.close()
+
+
+def test_failed_write_loses_and_duplicates_nothing(tmp_path):
+    path = tmp_path / "zelec.sqlite"
+    db = open_store(path)
+    db.execute("PRAGMA busy_timeout = 0")
+    meter = PulseMeter(SPEC)
+    rec = recorder(db, meter)
+    train(meter, 3000, 50)
+    rec.cut(60.0)
+    other = sqlite3.connect(path, isolation_level=None)
+    other.execute("BEGIN IMMEDIATE")
+    with pytest.raises(sqlite3.OperationalError):
+        rec.write(60.0, T0)
+    other.execute("ROLLBACK")
+    other.close()
+    train(meter, 3000, 50, t0=61.0)
+    rec.cut(120.0)
+    rec.write(120.0, T0 + timedelta(minutes=1))
+    rec.write(121.0, T0 + timedelta(minutes=1))
+    assert [s.wh for s in samples(db, "consommation", T0 - timedelta(hours=1), T0 + timedelta(hours=1))] == [50, 50]
+    db.close()

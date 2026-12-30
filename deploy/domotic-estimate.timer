@@ -1,0 +1,12 @@
+[Unit]
+Description=Estimation du chauffe-eau à la fin de la journée de chauffe
+
+[Timer]
+# Heure locale : heating_day_start du contrôleur.
+OnCalendar=*-*-* 06:00:00
+AccuracySec=1s
+# Pi arrêté à 6h : l'estimation se fait au redémarrage.
+Persistent=true
+
+[Install]
+WantedBy=timers.target

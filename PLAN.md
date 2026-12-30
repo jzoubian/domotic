@@ -1,6 +1,6 @@
 # Plan de reprise de l'installation solaire après l'arrêt de Monabee
 
-*Rédigé le 2026-12-06, mis à jour le 2026-12-20. Arrêt du service Monabee prévu vers le 31/12/2026.*
+*Rédigé le 2026-12-06, mis à jour le 2026-12-30. Arrêt du service Monabee prévu vers le 31/12/2026.*
 
 ## 1. Objectif
 
@@ -25,7 +25,7 @@ Le chauffage solaire est **un bonus**. Ce qui compte en premier, c'est la chauff
 | Contacteur Multi9 CT 15378 (3P, 25 A, bobine 230 V) | Il commute déjà les 3 phases du ballon. Le sélecteur ne tenait plus sur « 1 » ; il fonctionne normalement depuis que le Smartbee est débranché (2026-12-20) | Conserver |
 | Ballon Ariston Stileos 200 L triphasé (environ 3 kW) | Le thermostat intégré coupe la chauffe quand l'eau est chaude | Ne rien changer au ballon |
 | Linky | Installé **à l'extérieur** ; liaison C1-C2 **introuvable** dans le tableau (2026-12-20) | Heures creuses définies dans la configuration du contrôleur, voir §3 |
-| 2 × Raspberry Pi 3 (1 Go) | Trop justes pour Home Assistant OS (2 Go minimum), mais suffisants pour un contrôleur Python | Pi n°1 : contrôleur. Pi n°2 : réserve, puis lecture des compteurs Zélec en v2 |
+| 2 × Raspberry Pi 3 (1 Go) | Trop justes pour Home Assistant OS (2 Go minimum), mais suffisants pour un contrôleur Python | Pi n°1 : contrôleur, et lecture des compteurs Zélec (décision du 2026-12-30). Pi n°2 : réserve |
 
 Ces constats mènent à trois conclusions :
 
@@ -99,7 +99,7 @@ Durée estimée : environ 1 h, **hors tension**.
 3. Poser le **Shelly Pro 1** : alimentation L et N, et contact sec (bornes I et O) entre la phase de commande protégée et A1. Phase et neutre de la commande pris sous le même différentiel.
 4. Réparer le **sélecteur 0 / AUTO / 1** du contacteur, qui ne tient plus sur « 1 ». Le remplacer par un iCT A9C21833 s'il est défectueux. C'est le seul secours de l'installation si le Shelly ou le Pi tombe en panne.
 5. Ne pas toucher aux protections ni au thermostat du ballon.
-6. Étiqueter les fils des impulsions Zélec qui vont au Smartbee (rouge SO+, noir SO− : **mêmes couleurs sur les deux compteurs**), consommation ou production, et laisser une paire torsadée en attente vers l'emplacement du Pi n°2, pour la v2 (voir [docs/branchement-zelec.md](docs/branchement-zelec.md)).
+6. Étiqueter les fils des impulsions Zélec qui vont au Smartbee (rouge SO+, noir SO− : **mêmes couleurs sur les deux compteurs**), consommation ou production, et laisser une paire torsadée en attente vers l'emplacement du Pi, pour la v2 (voir [docs/branchement-zelec.md](docs/branchement-zelec.md)).
 
 ## 7. Contrôleur maison (v1)
 
@@ -160,6 +160,23 @@ Dans l'ordre de priorité :
 
 Prix en centimes d'euro TTC par kWh, relevés le 2026-12-20. Ces seuils supposent un ballon de 3 kW, **une maison qui consomme 300 W (hypothèse, à remplacer par la mesure Zélec)** et 400 W d'hystérésis. La vente du surplus n'est pas comptée : le but est de consommer sa production.
 
+**Estimation par les compteurs Zélec (décision du 2026-12-30), sans effet sur la commande.** Le compteur de consommation voit la maison entière ; le journal dit quand le Shelly était fermé.
+
+| Grandeur | Méthode |
+|---|---|
+| Maison | Consommation dans l'heure qui précède la fermeture, Shelly ouvert (moyenne de la moitié centrale des relevés, insensible aux pointes) |
+| Le ballon chauffe | Shelly fermé, et consommation supérieure à la maison d'au moins la moitié de `heater_power_w`, lissée sur 5 min |
+| Coupure du thermostat | Le ballon ne chauffe plus alors que le Shelly est encore fermé |
+| Puissance du ballon | Écart moyen pendant la chauffe, **la nuit seulement** ; écarté si la maison varie de plus de `max_house_spread_w` avant la chauffe |
+| Temps de chauffe effectif | Soleil et nuit séparés, puis additionnés, de 6h à 6h |
+
+Chaque jour à 6h, la prévision est la moyenne des 5 dernières mesures valides de moins de 30 jours. Des mesures plutôt que des jours : quand le soleil suffit, il n'y a pas de chauffe de nuit, donc pas de mesure de puissance ce jour-là. Le seuil prévu reprend la formule ci-dessus avec la maison et le ballon mesurés.
+
+Deux biais à connaître avant d'appliquer ces prévisions :
+
+- **Le temps de chauffe ne peut que baisser.** Si le Shelly s'ouvre avant la coupure du thermostat, on mesure la durée commandée et non le besoin ; la prévision est alors affichée « au moins ». Appliquée telle quelle, elle réduirait la chauffe jour après jour : il faudra une marge, ou des nuits menées jusqu'à la coupure.
+- **La maison consomme sans doute plus le jour que la nuit.** Le seuil tiré de la nuit serait alors trop bas de cette différence.
+
 ### Tests du logiciel
 
 Les tests portent sur la logique de décision, en lui fournissant des séries de mesures simulées :
@@ -188,7 +205,7 @@ Les tests portent sur la logique de décision, en lui fournissant des séries de
 ## 9. Évolutions (v2 et suivantes, sans contrainte de date)
 
 1. **Shelly Pro 3EM** à l'arrivée. Il donne le surplus réel phase par phase. Il permet aussi de savoir si le ballon est plein : contacteur fermé mais pas de saut d'environ 3 kW, c'est que le thermostat a coupé.
-2. **Compteurs Zélec** : lire leurs impulsions sur les GPIO du Pi n°2, **en direct** (SO+ sur un GPIO avec une résistance de tirage vers 3,3 V, SO− à la masse). La sortie S0 du compteur est déjà un optocoupleur, il n'en faut pas un second. Module `zelec.py` (comptage et puissance testés) ; câblage dans [docs/branchement-zelec.md](docs/branchement-zelec.md). Index journalier remis à zéro à minuit, conservé sur le Pi n°2. Il reste à le transmettre au contrôleur, qui pourra remplacer `house_load_w` par la consommation mesurée.
+2. **Compteurs Zélec** : lire leurs impulsions sur les GPIO du Pi n°1, **en direct** (SO+ sur un GPIO avec une résistance de tirage vers 3,3 V, SO− à la masse). La sortie S0 du compteur est déjà un optocoupleur, il n'en faut pas un second. Module `zelec.py` (comptage et puissance testés) ; câblage dans [docs/branchement-zelec.md](docs/branchement-zelec.md). Un relevé par minute, dans une base séparée du journal. Un programme à part estime chaque jour le seuil solaire et le temps de chauffe (§7), affichés dans l'interface. Il reste à décider, après quelques semaines de mesures, si le contrôleur les applique.
 3. **Interface web** : supervision et configuration, un panneau par sous-système. Prototype écrit, voir [docs/interface-web.md](docs/interface-web.md). Choix : programme séparé, qui ne communique avec le contrôleur que par le journal et le fichier de configuration ; consultation libre, code à 6 chiffres pour modifier ; réseau local ou VPN seulement. Les réglages du Shelly et `dry_run` n'y sont pas modifiables ; la marche et l'arrêt forcés passent par le contrôleur, qui garde ses sûretés.
 4. **Report de la chauffe de nuit** quand la prévision solaire du lendemain est bonne. Le contrôleur commandant déjà la nuit, aucun matériel de commande à ajouter ; la sonde de température devient alors utile.
 5. **Filtration de la piscine** : même schéma (Shelly + contacteur de la pompe), ajoutée comme une charge de plus au contrôleur.

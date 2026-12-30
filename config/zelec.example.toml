@@ -1,16 +1,20 @@
-# Lecture des compteurs Zélec EM380PU (Pi n°2). Copier en zelec.toml et adapter.
-# Câblage : docs/branchement-zelec.md
+# Compteurs Zélec EM380PU et estimation du chauffe-eau. Copier en
+# /etc/domotic/zelec.toml et adapter. Câblage : docs/branchement-zelec.md
+# Mesure seulement : rien ici ne commande le chauffe-eau.
 
 [zelec]
 chip = "/dev/gpiochip0"    # Raspberry Pi 3
 debounce_ms = 5            # anti-rebond noyau ; une impulsion S0 dure ≥ 30 ms
-report_s = 60              # secondes entre deux enregistrements (perte maximale en cas de coupure)
-timezone = "Europe/Paris"  # l'index journalier repart de zéro à minuit, heure locale
-store = "/var/lib/domotic/zelec.sqlite"  # kWh par jour et par compteur
+report_s = 60              # secondes entre deux relevés (perte maximale en cas de coupure)
+store = "/var/lib/domotic/zelec.sqlite"  # un relevé par compteur et par minute
+# Créé par systemd-timesyncd quand l'heure est synchronisée ; avant, les relevés
+# restent en mémoire (le Pi 3 n'a pas d'horloge sauvegardée).
+clock_sync_file = "/run/systemd/timesync/synchronized"
 
 # pulses_per_kwh : relevé le 2026-12-20 sur la face avant des deux compteurs (« imp/kWh »).
 # max_power_w : puissance au-delà de laquelle une impulsion est un parasite.
 #   Abonnement 3 × 60 A au plus : ~ 41 kW ; panneaux 3 kWc.
+# Les noms « consommation » et « production » sont imposés.
 
 [[zelec.meters]]
 name = "consommation"
@@ -23,3 +27,15 @@ name = "production"
 gpio = 27                  # broche 13
 pulses_per_kwh = 1000
 max_power_w = 4000
+
+[estimate]
+# Chaque jour à 6h : mesure de la chauffe écoulée, prévision du seuil solaire et
+# du temps de chauffe (PLAN §7). Affichage seulement, le contrôleur ne la lit pas.
+controller_config = "/etc/domotic/controller/config.toml"  # prix, heures creuses, journal
+store = "/var/lib/domotic/estimate.sqlite"
+house_window_min = 60      # minutes avant la fermeture du Shelly où l'on mesure la maison seule
+max_house_spread_w = 400   # W entre 10e et 90e centiles : au-delà, la maison n'est pas assez calme
+min_coverage = 0.8         # part de la chauffe que les relevés doivent couvrir
+min_night_heating_min = 15 # minutes de chauffe de nuit pour en tirer la puissance du ballon
+average_count = 5          # dernières mesures valides moyennées
+max_age_days = 30          # jours ; mesures plus anciennes ignorées

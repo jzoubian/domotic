@@ -57,7 +57,7 @@ réglages.
 | Installer ou mettre à jour le Raspberry Pi, configurer le Shelly | [docs/deploiement-pi.md](docs/deploiement-pi.md) |
 | Connaître le contexte, les choix et leurs raisons, les tests de validation | [PLAN.md](PLAN.md) |
 | Savoir où en est le projet | [AGENT.md](AGENT.md), section Statut |
-| Brancher les compteurs électriques Zélec (évolution prévue) | [docs/branchement-zelec.md](docs/branchement-zelec.md) |
+| Brancher les compteurs électriques Zélec et installer leur lecture | [docs/branchement-zelec.md](docs/branchement-zelec.md) |
 
 ## Essayer sur un ordinateur
 
@@ -95,7 +95,8 @@ Le contrôleur n'utilise que la bibliothèque standard de Python.
 | `journal.py` | Journal SQLite des mesures et décisions |
 | `config.py` | Chargement de la configuration TOML |
 | `web/` | Interface web (programme séparé) |
-| `zelec.py` | Compteurs Zélec par impulsions, index journalier (évolution prévue) |
+| `zelec.py` | Compteurs Zélec par impulsions, un relevé par minute (programme séparé, mesure seulement) |
+| `estimate.py` | Puissance du ballon et temps de chauffe effectif d'après les compteurs, prévisions de 6h (affichage seulement) |
 
 ## Avertissement
 
