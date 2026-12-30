@@ -32,8 +32,7 @@ d'origine.
 Ensuite (v2), compteurs Zélec sur le Pi n°1, en mesure seulement :
 
 - [x] Lecture, estimation du chauffe-eau et panneau Suivi : testés sur le portable, impulsions simulées
-- [x] Logiciel installé sur le Pi n°1 le 2026-12-30, compteurs pas encore raccordés
-- [ ] Câblage sur le Pi n°1 ([docs/branchement-zelec.md](docs/branchement-zelec.md))
+- [x] Câblage et installation sur le Pi n°1 le 2026-12-30, impulsions reçues des deux compteurs ([docs/branchement-zelec.md](docs/branchement-zelec.md))
 - [ ] Validation du compteur « consommation » (même guide, §8, test 5)
 - [ ] Décision d'appliquer ou non les prévisions (PLAN §7)
 
