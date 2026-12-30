@@ -39,7 +39,8 @@ Ensuite (v2), compteurs Zélec sur le Pi n°1, en mesure seulement :
 Sauvegarde des données (PLAN §9) :
 
 - [x] Copie, rotation, chiffrement et restauration : testés sur le portable, avec un dossier local à la place du Drive
-- [ ] Accès Google Drive autorisé, installation sur le Pi n°1, restauration vérifiée ([docs/sauvegarde.md](docs/sauvegarde.md))
+- [x] Accès Google Drive autorisé, installation sur le Pi n°1 le 2026-12-30, première sauvegarde relue sur le portable ([docs/sauvegarde.md](docs/sauvegarde.md))
+- [ ] Première sauvegarde automatique (6h30) vérifiée
 
 Autres évolutions : PLAN §9.
 

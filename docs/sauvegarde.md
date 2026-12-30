@@ -98,6 +98,9 @@ Sur le Drive, le dossier `domotic` ne doit montrer que des noms illisibles.
 
 ## 4. Installer sur le Pi
 
+Fait le 2026-12-30 à 17h41 ; première sauvegarde en 20 s. L'ancienne version est
+gardée sur le Pi dans `~/avant-sauvegarde`, avec l'ancien `web.toml`.
+
 Copier le projet (`rsync`, [déploiement, §6](deploiement-pi.md)) et l'accès au Drive :
 
 ```bash
