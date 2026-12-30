@@ -7,7 +7,7 @@ commentaires et les commits ; identifiants de code en anglais.
 
 ## Statut
 
-*Mis à jour le 2026-12-20. Échéance : arrêt de Monabee vers le 31/12/2026.*
+*Mis à jour le 2026-12-30. Échéance : arrêt de Monabee vers le 31/12/2026.*
 
 Cette section fait foi pour l'avancement ; le planning du PLAN (§5) est celui
 d'origine.
@@ -24,6 +24,8 @@ d'origine.
 - [x] Configuration du Shelly, firmware 1.3.3
 - [x] Commande réelle activée le 2026-12-20 à 19h57 ([docs/deploiement-pi.md](docs/deploiement-pi.md), §10)
 - [x] Temps de chauffe par jour, complété en fin de nuit (PLAN §7) : installé sur le Pi n°1
+- [x] Arrêt de la chauffe solaire au temps de chauffe atteint (PLAN §7) : testé sur le portable
+- [ ] Le même, installé sur le Pi n°1
 - [ ] Tests de validation (PLAN §8)
 - [ ] Bascule définitive ; BeeNet et Smartbee rangés
 

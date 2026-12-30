@@ -132,14 +132,16 @@ Dans l'ordre de priorité :
 | Heure non vérifiée | Serveur NTP muet depuis 30 min, ou horloge décalée : on suppose les heures pleines, et la plage solaire n'est plus vérifiable | Shelly ouvert |
 | Heures creuses | Il manque du temps de chauffe, et il reste juste de quoi l'atteindre avant 5h50 (22h–6h moins une marge de 10 min de chaque côté), quelle que soit la couleur | Shelly fermé |
 | Jour rouge | Heures pleines d'un jour rouge, ou de couleur inconnue entre novembre et mars | Shelly ouvert |
+| Temps de chauffe atteint | Le cumul depuis 6h atteint `heating_target_min` | Shelly ouvert, même en plein soleil |
 | Marche solaire | `P_pv > seuil de marche` confirmée par des remontées Enphase espacées d'au moins 15 min, donc par **2 groupes de remontées**, entre 9h et 17h, et `tempo ≠ rouge` | Shelly fermé |
 | Arrêt solaire | `P_pv < seuil d'arrêt` sur 1 remontée (après 15 min de marche au moins), ou après 17h | Shelly ouvert |
 | Donnée périmée | Dernière remontée Enphase vieille de plus de 20 min | Shelly ouvert |
-| Anti-battement | Au moins 15 min entre deux changements, en marche comme à l'arrêt. Un seul paramètre, `change_interval_min`, qui sert aussi à la confirmation. Les arrêts de sûreté (défaut, donnée périmée, jour rouge, 17h) restent immédiats | — |
+| Anti-battement | Au moins 15 min entre deux changements, en marche comme à l'arrêt. Un seul paramètre, `change_interval_min`, qui sert aussi à la confirmation. Les arrêts de sûreté (défaut, donnée périmée, jour rouge, 17h) et l'arrêt au temps de chauffe atteint restent immédiats | — |
 | Défaut | Mesure ou couleur Tempo indisponible | Shelly ouvert |
 
-**Temps de chauffe (décision du 2026-12-20).** On veut 3 h de chauffe par jour (`heating_target_min`, modifiable dans l'interface), soleil compris. Le cumul repart de zéro à 6h. La nuit complète ce qui manque, le plus tard possible : sans soleil, de 2h50 à 5h50 ; après 2 h de soleil, de 4h50 à 5h50. Durée atteinte : pas de chauffe de nuit, mais la chauffe solaire reste permise.
+**Temps de chauffe (décision du 2026-12-20).** On veut 3 h de chauffe par jour (`heating_target_min`, modifiable dans l'interface), soleil compris. Le cumul repart de zéro à 6h. La nuit complète ce qui manque, le plus tard possible : sans soleil, de 2h50 à 5h50 ; après 2 h de soleil, de 4h50 à 5h50. Durée atteinte : plus de chauffe automatique avant 6h, ni la nuit ni au soleil.
 
+- **Arrêt solaire à la durée atteinte (décision du 2026-12-30).** La chauffe solaire continuait au-delà des 3 h. Elle s'arrête maintenant, pour laisser le surplus à la vente et, plus tard, à d'autres usages. Seule la marche forcée va au-delà.
 - Le cumul est le temps passé **Shelly fermé**, relu dans le journal à chaque cycle : il survit à un redémarrage. Il ne dit pas si le thermostat du ballon a coupé, et ignore une chauffe lancée par le sélecteur ou par l'interface du Shelly.
 - En cas de doute (commande en échec, contrôleur arrêté), le temps n'est pas compté : on chauffe plutôt trop que pas assez.
 - Contrepartie : une panne entre 3h et 6h ne peut plus être rattrapée avant le matin.
@@ -164,7 +166,7 @@ Les tests portent sur la logique de décision, en lui fournissant des séries de
 
 - l'hystérésis et les durées minimales ;
 - le blocage automatique les jours rouges, et la marche forcée qui passe outre ;
-- le temps de chauffe cumulé, son complément en fin de nuit, les heures creuses et leurs marges, l'heure non vérifiée, les commandes manuelles ;
+- le temps de chauffe cumulé, son complément en fin de nuit, l'arrêt solaire une fois atteint, les heures creuses et leurs marges, l'heure non vérifiée, les commandes manuelles ;
 - l'équilibre entre coût de jour et coût de nuit au seuil calculé ;
 - le passage en défaut quand une mesure ou la couleur Tempo manque ;
 - le comportement autour de 17h et des changements d'heure.

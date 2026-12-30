@@ -4,8 +4,9 @@ Physique du système : le Shelly commande seul la bobine du contacteur triphasé
 du ballon. Il ferme en journée quand la production photovoltaïque rend la chauffe
 moins chère que la nuit suivante. Les heures creuses complètent ce qui manque
 pour atteindre le temps de chauffe voulu, le plus tard possible : l'eau est
-chaude le matin et refroidit moins longtemps. Le cumul repart de zéro à
-`heating_day_start`.
+chaude le matin et refroidit moins longtemps. Une fois ce temps atteint, la
+chauffe solaire s'arrête aussi : le surplus reste disponible pour la vente ou un
+autre usage. Le cumul repart de zéro à `heating_day_start`.
 
 Le thermostat du ballon coupe de lui-même quand l'eau est chaude ; ce module
 n'a donc pas besoin de connaître la température.
@@ -212,7 +213,7 @@ class WaterHeaterController:
             # Fin des heures creuses ou d'une chauffe forcée : la durée minimale de
             # marche ne protège que la chauffe solaire.
             self._set(False, now, "")
-        decision = self._sun(now, pv, tempo)
+        decision = self._sun(now, pv, tempo, heated)
         self._solar = decision.on
         return decision
 
@@ -234,8 +235,8 @@ class WaterHeaterController:
             return self._set(True, now, "heures creuses")
         return None
 
-    def _sun(self, now: datetime, pv: PvReading | None, tempo: Tempo) -> Decision:
-        blocked = self._blocking_reason(now, pv, tempo)
+    def _sun(self, now: datetime, pv: PvReading | None, tempo: Tempo, heated: timedelta) -> Decision:
+        blocked = self._blocking_reason(now, pv, tempo, heated)
         if blocked is not None:
             self._above_since = None
             return self._set(False, now, blocked)
@@ -265,7 +266,7 @@ class WaterHeaterController:
             return Decision(False, "durée minimale d'arrêt non atteinte")
         return self._set(True, now, f"production {pv.watts:.0f} W confirmée au-dessus du seuil")
 
-    def _blocking_reason(self, now: datetime, pv: PvReading | None, tempo: Tempo) -> str | None:
+    def _blocking_reason(self, now: datetime, pv: PvReading | None, tempo: Tempo, heated: timedelta) -> str | None:
         p = self.params
         local = now.astimezone(p.timezone)
         if not (p.window_start <= local.time() < p.window_end):
@@ -274,6 +275,8 @@ class WaterHeaterController:
             return "jour rouge"
         if p.is_red(tempo, local):
             return "couleur Tempo inconnue en période Tempo"
+        if heated >= p.heating_target:
+            return "temps de chauffe atteint"
         if pv is None:
             return "production indisponible"
         if now - pv.report_time > p.max_report_age:

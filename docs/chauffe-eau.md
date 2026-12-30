@@ -12,7 +12,7 @@ Avec les réglages de `config/config.example.toml` (heure locale) :
 | Heure | Ce qui se passe |
 |---|---|
 | 6h00 | Le temps de chauffe cumulé repart de zéro (`heating_day_start`) |
-| 9h00 – 17h00 | Chauffe solaire possible (`window_start`, `window_end`), sauf un jour rouge : le Shelly se ferme quand la production dépasse le seuil de marche sur deux groupes de remontées Enphase, soit 15 min au moins, et se rouvre sous le seuil d'arrêt |
+| 9h00 – 17h00 | Chauffe solaire possible (`window_start`, `window_end`), sauf un jour rouge : le Shelly se ferme quand la production dépasse le seuil de marche sur deux groupes de remontées Enphase, soit 15 min au moins, et se rouvre sous le seuil d'arrêt, ou dès que le cumul atteint les 3 h voulues |
 | 17h00 | Fin de la chauffe solaire, immédiate |
 | 22h10 – 5h50 | Heures creuses, marges de 10 min retirées (`offpeak_ranges`, `offpeak_margin_min`) |
 | fin de nuit | Le Shelly se ferme le temps de compléter les 3 h voulues (`heating_target_min`), et se rouvre à 5h50 |
@@ -24,7 +24,7 @@ Début du complément de nuit, selon la chauffe solaire du jour :
 | aucune | 2h50 – 5h50 |
 | 1 h | 3h50 – 5h50 |
 | 2 h | 4h50 – 5h50 |
-| 3 h ou plus | aucun |
+| 3 h (maximum) | aucun |
 
 Le cumul est le temps passé **Shelly fermé**, que le ballon ait chauffé ou que
 son thermostat ait coupé. Il est relu dans le journal : un redémarrage du
@@ -49,6 +49,7 @@ l'interface web et dans `journalctl -u domotic`.
 | `hors plage solaire` | ouvert | Heures pleines hors de 9h – 17h, ou heures creuses avec le cumul atteint ou un complément pas encore commencé |
 | `jour rouge` | ouvert | Heures pleines d'un jour rouge |
 | `couleur Tempo inconnue en période Tempo` | ouvert | Couleur inconnue entre novembre et mars : traitée comme un jour rouge |
+| `temps de chauffe atteint` | ouvert | Le cumul depuis 6h a atteint `heating_target_min` : plus de chauffe solaire, le surplus part à la vente |
 | `production indisponible` | ouvert | Envoy injoignable ou jeton refusé ; détail dans `error` |
 | `donnée Enphase périmée` | ouvert | Dernière remontée des micro-onduleurs vieille de plus de 20 min |
 | `production insuffisante` | ouvert | Production sous le seuil de marche |
@@ -90,7 +91,7 @@ sqlite3 -readonly $J "select datetime(ts_utc,'localtime'), error from tick
 
 | Réglage | Où | Effet |
 |---|---|---|
-| Temps de chauffe par jour (`heating_target_min`) | Interface, panneau Chauffe-eau | Avance ou recule le début du complément de nuit |
+| Temps de chauffe par jour (`heating_target_min`) | Interface, panneau Chauffe-eau | Limite la chauffe solaire du jour, et avance ou recule le début du complément de nuit |
 | Prix d'achat (`[prices]`) | Interface, panneau Tarifs | Déplace les seuils solaires (formule au [plan, §7](../PLAN.md)) |
 | Âge maximal d'une remontée (`max_report_age_min`) | Interface, panneau Enlighten | Au-delà, plus de chauffe solaire |
 | Mois où une couleur inconnue vaut rouge | Interface, panneau Tempo | — |

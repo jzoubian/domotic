@@ -185,6 +185,25 @@ def test_no_night_heating_once_the_sun_gave_enough():
     assert not night(paris(2026, 1, 15, 21), heated=timedelta(hours=3))[0]
 
 
+def test_solar_heating_stops_once_the_heating_time_is_reached():
+    # Grand soleil de 9h à 17h : 3 h de chauffe, puis le surplus est laissé à la vente.
+    _, ds = simulate(paris(2026, 6, 15, 9), [2800] * 60 * 8)
+    start = first_on(ds)
+    assert [d.on for d in ds] == [False] * start + [True] * 180 + [False] * (480 - start - 180)
+    assert ds[-1].reason == "temps de chauffe atteint"
+
+
+def test_reached_heating_time_stops_the_sun_even_during_min_on():
+    # 5 min manquantes : l'arrêt n'attend pas les 15 min de marche minimale.
+    _, ds = simulate(paris(2026, 6, 15, 11), [2800] * 60, heated=timedelta(hours=2, minutes=55))
+    assert sum(d.on for d in ds) == 5
+
+
+def test_forced_heating_goes_beyond_the_heating_time():
+    _, ds = simulate(paris(2026, 6, 15, 11), [2800] * 30, heated=timedelta(hours=3), manual=Manual(True, None))
+    assert all(d.on for d in ds)
+
+
 def test_target_longer_than_the_night_uses_all_of_it_inside_the_margins():
     params = Params(**{**PARAMS.__dict__, "heating_target": timedelta(hours=9)})
     start = paris(2026, 1, 15, 21)

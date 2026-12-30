@@ -24,7 +24,8 @@ Toutes les minutes, le Pi **mesure** la production, la couleur Tempo et l'heure,
 un journal.
 
 - **Le jour** : chauffe si la production dépasse un seuil calculé d'après les
-  prix de l'électricité. Jamais en heures pleines un jour rouge.
+  prix de l'électricité, et s'arrête au bout de 3 h. Jamais en heures pleines un
+  jour rouge.
 - **La nuit** : chauffe juste ce qui manque pour atteindre 3 h par jour, le plus
   tard possible.
 - **En cas de doute** (mesure absente, heure incertaine, Pi arrêté), le relais
