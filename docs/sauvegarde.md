@@ -54,6 +54,8 @@ suit leur évolution.
 1. Sur <https://console.cloud.google.com/>, créer un projet, par exemple `domotic`.
 2. *APIs & Services* → *Enable APIs and services* → activer **Google Drive API**.
 3. *OAuth consent screen* → *Get started* : un nom, son adresse, public **External**.
+   Si Google demande des utilisateurs de test, indiquer l'adresse du compte dont le
+   Drive recevra les sauvegardes. Cette liste ne sert plus une fois l'application publiée.
 4. *Data Access* → *Add or remove scopes* : ajouter seulement
    `https://www.googleapis.com/auth/drive.file`. La documentation de rclone
    propose des accès plus larges, inutiles ici.
