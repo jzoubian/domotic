@@ -182,6 +182,11 @@ l'ancienne version est gardée sur le Pi dans `~/avant-chauffe`. Deux paramètre
 refuse de démarrer sans eux, alors que l'ancien les ignore : compléter
 `config.toml` **avant** de redémarrer les deux services.
 
+**Passer à la version « arrêt solaire au temps de chauffe atteint ».** Fait le
+2026-12-30 à 10h52 ; l'ancienne version est gardée sur le Pi dans
+`~/avant-arret-solaire`. La configuration ne change pas. Redémarrer les deux
+services.
+
 **Changer la configuration.** Modifier `/etc/domotic/controller/config.toml` : le
 contrôleur l'applique au cycle suivant, sans redémarrage du service. Une version
 invalide est refusée et signalée dans le journal système ; la précédente reste
