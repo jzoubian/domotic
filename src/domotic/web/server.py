@@ -21,7 +21,7 @@ from importlib import resources
 from pathlib import Path
 from urllib.parse import parse_qs, urlsplit
 
-from domotic import config, manual
+from domotic import config, estimate, manual
 from domotic.web import pages, readings, settings
 from domotic.web.pin import PinError, PinGuard, read_pin
 
@@ -39,6 +39,7 @@ class WebConfig:
     pin_file: Path
     max_pin_failures: int
     lockout_s: float
+    zelec_config: Path | None = None  # None : compteurs non installés
 
 
 def load_web_config(path: Path) -> WebConfig:
@@ -50,6 +51,7 @@ def load_web_config(path: Path) -> WebConfig:
         pin_file=Path(raw["pin_file"]),
         max_pin_failures=int(raw["max_pin_failures"]),
         lockout_s=float(raw["lockout_s"]),
+        zelec_config=Path(raw["zelec_config"]) if "zelec_config" in raw else None,
     )
 
 
@@ -58,6 +60,7 @@ class Server(ThreadingHTTPServer):
 
     def __init__(self, cfg: WebConfig, guard: PinGuard) -> None:
         self.controller_config = cfg.controller_config
+        self.zelec_config = cfg.zelec_config
         self.guard = guard
         super().__init__((cfg.listen, cfg.port), Handler)
 
@@ -96,7 +99,7 @@ class Handler(BaseHTTPRequestHandler):
             values = {s: settings.current(cfg.text, s) for s in panel.settings}
             return self._html(pages.edit(panel, values, cfg.hash))
         now = datetime.now(timezone.utc)
-        snap = readings.read(cfg, now)
+        snap = readings.read(cfg, now, _meters_config(self.server.zelec_config))
         self._html(pages.view(panel, cfg, snap, now, _read_manual(cfg, now)))
 
     def _post(self) -> None:
@@ -178,6 +181,17 @@ class Handler(BaseHTTPRequestHandler):
 
     def log_message(self, format: str, *args) -> None:
         log.debug(format, *args)
+
+
+def _meters_config(path: Path | None) -> estimate.EstimateConfig | None:
+    """Sans configuration lisible, l'interface se passe des compteurs."""
+    if path is None:
+        return None
+    try:
+        return estimate.load_config(path)
+    except (OSError, ValueError, KeyError, TypeError) as exc:
+        log.warning("compteurs ignorés, %s illisible : %r", path, exc)
+        return None
 
 
 def _read_manual(cfg: config.Config, now: datetime) -> manual.Manual | str | None:

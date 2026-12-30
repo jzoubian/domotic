@@ -9,7 +9,7 @@ from urllib.parse import urlencode
 
 import pytest
 
-from domotic import config, manual
+from domotic import config, estimate, manual, zelec
 from domotic.enphase import InverterReport
 from domotic.journal import Journal
 from domotic.ntp import ClockCheck
@@ -29,8 +29,10 @@ def site(tmp_path):
     path.write_text(EXAMPLE.read_text().replace("/var/lib/domotic/journal.sqlite", str(tmp_path / "j.sqlite"))
                     .replace("/etc/domotic/controller/manual.json", str(tmp_path / "manual.json")))
     cfg = config.load(path)
-    server = Server(WebConfig("127.0.0.1", 0, path, tmp_path / "x", 3, 300), PinGuard(lambda: PIN, 3, 300))
-    threading.Thread(target=server.serve_forever, daemon=True).start()
+    meters = tmp_path / "zelec.toml"
+    meters.write_text((EXAMPLE.parent / "zelec.example.toml").read_text().replace("/var/lib/domotic", str(tmp_path)))
+    server = Server(WebConfig("127.0.0.1", 0, path, tmp_path / "x", 3, 300, meters), PinGuard(lambda: PIN, 3, 300))
+    threading.Thread(target=server.serve_forever, args=(0.01,), daemon=True).start()
     journal = Journal(cfg.journal_path, cfg.hash, cfg.text)
     yield f"http://127.0.0.1:{server.server_port}", path, journal
     journal.close()
@@ -152,7 +154,7 @@ def test_panels_show_what_the_controller_recorded(site):
     journal.tempo_day(now, TempoDay(today, Tempo.WHITE, "2026-2027"))
     tick(journal, now, pv=PvReading(1336, now), error="enphase: <panne>; tempo demain: hors ligne")
 
-    _, page = fetch(f"{url}/enlighten")
+    _, page = fetch(f"{url}/suivi")
     assert "1\u202f336\u00a0W" in page and "SN1" in page and "dans 12 j" in page
     assert "&lt;panne&gt;" in page and "<panne>" not in page and "hors ligne" not in page
     _, page = fetch(f"{url}/tempo")
@@ -162,7 +164,7 @@ def test_panels_show_what_the_controller_recorded(site):
 def test_silent_controller_is_reported_on_every_panel(site):
     url, _, journal = site
     tick(journal, datetime.now(timezone.utc) - timedelta(hours=2))
-    for panel in ("/", "/chauffe-eau", "/enlighten", "/tempo", "/tarifs"):
+    for panel in ("/", "/chauffe-eau", "/suivi", "/tempo", "/tarifs"):
         assert "Contrôleur muet depuis 2 h" in fetch(url + panel)[1]
 
 
@@ -242,3 +244,59 @@ def test_heating_time_is_shown_and_its_target_can_be_changed(site):
     assert config.load(path).heater.heating_target == timedelta(hours=4)
     form |= {"hash": config.load(path).hash, "heating_target_min": "0"}  # plus d'eau chaude
     assert fetch(f"{url}/chauffe-eau/modifier", form)[0] == 400
+
+
+def test_measured_power_and_energy_are_shown(site):
+    url, path, journal = site
+    now = datetime.now(timezone.utc)
+    tick(journal, now, pv=PvReading(1336, now))
+    db = zelec.open_store(estimate.load_config(path.parent / "zelec.toml").zelec_store)
+    db.executemany("INSERT INTO sample VALUES (?, 60, ?, ?, ?, 'h')", [
+        ((now - timedelta(seconds=61)).isoformat(timespec="milliseconds"), meter, wh, wh)
+        for meter, wh in (("consommation", 50), ("production", 20))])
+    db.commit()
+    db.close()
+    page = fetch(f"{url}/suivi")[1]
+    if (now - timedelta(seconds=61)).astimezone(config.load(path).heater.timezone).date() == now.astimezone(
+            config.load(path).heater.timezone).date():
+        assert "3\u202f000\u00a0W" in page and "1\u202f200\u00a0W" in page
+    assert "Production Enlighten" in page and "Consommation mesurée" in page
+
+
+def store_estimate(path, now, **changes):
+    cfg = estimate.load_config(path.parent / "zelec.toml")
+    ctrl = config.load(path)
+    today = ctrl.heater.heating_day(now)[0].astimezone(ctrl.heater.timezone).date()
+    measured = estimate.HeatingDay(today - timedelta(days=1), timedelta(minutes=95), timedelta(minutes=30),
+                                   heater_power_w=2650, house_load_w=210, **changes)
+    zelec.open_store(cfg.zelec_store).close()
+    estimate._save(cfg, ctrl, now, [measured], estimate.predict(today, [measured], cfg))
+
+
+def test_forecast_is_shown_next_to_the_settings_in_force(site):
+    url, path, journal = site
+    now = datetime.now(timezone.utc)
+    tick(journal, now)
+    assert "Première estimation" in fetch(f"{url}/chauffe-eau")[1] or "illisibles" in fetch(f"{url}/chauffe-eau")[1]
+    store_estimate(path, now, full=True, thermostat=now - timedelta(hours=8))
+    page = fetch(f"{url}/chauffe-eau")[1]
+    threshold = 210 + 2650 * (1 - 13.56 / 16.54) + 400
+    assert f"{threshold:,.0f}".replace(",", "\u202f") in page and "réglage 1\u202f24" in page
+    assert "2 h 05" in page and "au moins" not in page
+    store_estimate(path, now, full=False)
+    assert "au moins 2 h 05" in fetch(f"{url}/chauffe-eau")[1]
+
+
+@pytest.mark.parametrize("broken", ["config", "samples", "estimates"])
+def test_broken_meters_never_hide_the_heater(site, broken):
+    url, path, journal = site
+    now = datetime.now(timezone.utc)
+    tick(journal, now)
+    store_estimate(path, now)
+    {"config": path.parent / "zelec.toml", "samples": path.parent / "zelec.sqlite",
+     "estimates": path.parent / "estimate.sqlite"}[broken].write_text("n'importe quoi" * 100)
+    for panel in ("/", "/chauffe-eau", "/suivi"):
+        status, page = fetch(url + panel)
+        assert status == 200
+        assert "production insuffisante" in page or panel == "/suivi"
+    assert "illisible" in page  # la dernière page lue : Suivi

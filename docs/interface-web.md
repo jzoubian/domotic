@@ -9,7 +9,8 @@ son arrêt ne change rien à la chauffe.
 
 ## 1. Fonctionnement
 
-- **Affichage** : lu dans le journal SQLite. L'interface n'interroge ni
+- **Affichage** : lu dans le journal SQLite, et dans les bases des compteurs
+  Zélec si `zelec_config` est renseigné dans `web.toml`. L'interface n'interroge ni
   l'Envoy, ni l'API Tempo, ni le Shelly. La page s'actualise chaque minute.
 - **Modification** : écrite dans le `config.toml` du contrôleur, après les mêmes
   contrôles que lui. Il l'applique au cycle suivant (une minute au plus). Il
@@ -22,8 +23,8 @@ son arrêt ne change rien à la chauffe.
 | Panneau | Affiché | Modifiable |
 |---|---|---|
 | Accueil | Décision en cours, temps de chauffe cumulé, état du serveur NTP, résumé des autres panneaux | — |
-| Chauffe-eau | Décision, temps de chauffe cumulé depuis 6h, début prévu du complément de nuit, commande manuelle en cours, état du serveur NTP, réglages | `heating_target_min`, marche forcée, arrêt forcé, retour en automatique |
-| Enlighten | Production, courbe du jour, micro-onduleurs, échéance du jeton, dernière erreur | `max_report_age_min` |
+| Chauffe-eau | Décision, temps de chauffe cumulé depuis 6h, début prévu du complément de nuit, commande manuelle en cours, état du serveur NTP, réglages ; prévisions du seuil solaire et du temps de chauffe, avec leur historique | `heating_target_min`, marche forcée, arrêt forcé, retour en automatique |
+| Suivi (`/suivi`, ex-Enlighten) | Production Enlighten, production et consommation des compteurs Zélec, courbes du jour avec le seuil de chauffe en vigueur, micro-onduleurs, échéance du jeton, dernière erreur | `max_report_age_min` |
 | Tempo | Couleurs du jour et du lendemain, jours blancs et rouges passés dans la saison, jours précédents, dernière erreur | `retry_s`, `unknown_tempo_is_red_months` |
 | Tarifs | Prix d'achat par couleur, production à partir de laquelle la chauffe est rentable | Les six prix |
 
@@ -65,7 +66,7 @@ Copier le projet (`rsync`, [déploiement, §6](deploiement-pi.md)), puis sur le 
 
 ```bash
 cd /opt/domotic
-UV_PYTHON_DOWNLOADS=never uv sync --frozen --no-dev --extra web
+UV_PYTHON_DOWNLOADS=never uv sync --frozen --no-dev --extra web --extra pi
 sudo useradd --system --home /opt/domotic domotic-web
 sudo install -d -o domotic-web /etc/domotic/controller
 
@@ -95,7 +96,9 @@ code est pris en compte tout de suite, sans redémarrage.
 
 ## 4. Ajouter un sous-système
 
-1. Le contrôleur enregistre ses mesures dans le journal (`journal.py`).
+1. Le contrôleur enregistre ses mesures dans le journal (`journal.py`) ; un
+   programme séparé écrit dans sa propre base (`zelec.py`).
 2. `web/readings.py` les lit.
 3. `web/settings.py` déclare les paramètres modifiables, avec leurs bornes.
-4. `web/pages.py` : une fonction de rendu et une ligne dans `PANELS`.
+4. `web/pages.py` : une fonction de rendu et une ligne dans `PANELS` ; courbes
+   avec `web/chart.py`.

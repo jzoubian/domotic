@@ -1,9 +1,7 @@
 "use strict";
 
-// Lecture d'une valeur sur la courbe, au doigt ou à la souris.
-function initChart() {
-  const chart = document.querySelector(".chart");
-  if (!chart) return;
+// Lecture des valeurs d'un graphique, au doigt ou à la souris.
+function initChart(chart) {
   const svg = chart.querySelector("svg");
   const cross = chart.querySelector(".cross");
   const tip = chart.querySelector(".tip");
@@ -15,12 +13,19 @@ function initChart() {
     cross.setAttribute("x1", p[0]);
     cross.setAttribute("x2", p[0]);
     cross.setAttribute("visibility", "visible");
-    const value = document.createElement("strong");
-    value.textContent = p[3];
-    tip.replaceChildren(value, ` à ${p[2]}`);
+    tip.replaceChildren(p[1]);
+    for (const [name, text] of p[2]) {
+      const value = document.createElement("strong");
+      value.textContent = text;
+      tip.append(" · ", `${name} `, value);
+    }
   };
   svg.addEventListener("pointerdown", show);
   svg.addEventListener("pointermove", show);
+}
+
+function initCharts() {
+  document.querySelectorAll(".chart").forEach(initChart);
 }
 
 // Actualisation sans perdre la position ni les tableaux ouverts.
@@ -39,12 +44,12 @@ async function refresh() {
     }
     main.replaceWith(fresh);
     offline.hidden = true;
-    initChart();
+    initCharts();
   } catch {
     offline.hidden = false;
   }
 }
 
-initChart();
+initCharts();
 setInterval(refresh, 60000);
 document.addEventListener("visibilitychange", refresh);

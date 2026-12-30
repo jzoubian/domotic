@@ -1,4 +1,4 @@
-"""Lecture du journal SQLite pour l'affichage (lecture seule)."""
+"""Lecture des bases SQLite pour l'affichage (lecture seule)."""
 
 from __future__ import annotations
 
@@ -8,7 +8,9 @@ from dataclasses import dataclass
 from datetime import date, datetime, time, timedelta, timezone
 from zoneinfo import ZoneInfo
 
+from domotic import zelec
 from domotic.config import Config
+from domotic.estimate import EstimateConfig, read_only
 from domotic.journal import heated
 
 
@@ -58,6 +60,47 @@ class Clock:
 
 
 @dataclass(frozen=True)
+class Meter:
+    """Journée d'un compteur Zélec."""
+
+    watts: list[tuple[datetime, float]]  # puissance moyenne par tranche de BIN
+    kwh: float
+    last: datetime | None  # fin du dernier relevé
+
+
+@dataclass(frozen=True)
+class DayEstimate:
+    """Une journée de chauffe : ce qui était prévu à 6h, ce qui a été mesuré ; None si inconnu."""
+
+    day: date
+    blue_w: float | None = None  # seuil de marche solaire prévu
+    white_w: float | None = None
+    heating_min: float | None = None  # temps de chauffe prévu
+    at_least: bool = False
+    solar_min: float | None = None  # chauffe effective mesurée
+    night_min: float | None = None
+    full: bool = False  # le thermostat a coupé
+    thermostat: datetime | None = None
+    heater_power_w: float | None = None
+    house_load_w: float | None = None
+    note: str = ""
+
+
+@dataclass(frozen=True)
+class Metering:
+    """Compteurs Zélec et estimations ; `error` si une base est illisible."""
+
+    consumption: Meter
+    production: Meter
+    estimates: list[DayEstimate]  # du plus ancien au plus récent
+    error: str | None = None
+
+
+BIN = timedelta(minutes=5)  # une impulsion y vaut 12 W, contre 60 W sur une minute
+_HISTORY_DAYS = 60
+
+
+@dataclass(frozen=True)
 class Snapshot:
     """Tout ce que montrent les panneaux, lu d'un coup."""
 
@@ -71,6 +114,7 @@ class Snapshot:
     clock: Clock | None
     enphase_failure: Failure | None
     tempo_failure: Failure | None
+    metering: Metering | None  # None : compteurs non configurés
 
 
 def _dt(s: str | None) -> datetime | None:
@@ -103,10 +147,57 @@ def _clock(db: sqlite3.Connection) -> Clock | None:
     return Clock(bool(last[0]), _dt(last[1]), last[2], _dt(answer[0]), answer[1])
 
 
-def read(cfg: Config, now: datetime) -> Snapshot:
+def _meter(db: sqlite3.Connection, name: str, midnight: datetime, now: datetime) -> Meter:
+    rows = zelec.samples(db, name, midnight, now)
+    bins: dict[int, list[zelec.Sample]] = {}
+    for s in rows:
+        bins.setdefault((s.start - midnight) // BIN, []).append(s)
+    return Meter(
+        watts=[(midnight + (i + 0.5) * BIN, 3600 * sum(s.wh for s in group) / sum(s.duration_s for s in group))
+               for i, group in bins.items()],
+        kwh=sum(s.wh for s in rows) / 1000,
+        last=rows[-1].end if rows else None,
+    )
+
+
+def _estimates(db: sqlite3.Connection, since: date) -> list[DayEstimate]:
+    found: dict[date, dict] = {}
+    for day, blue, white, heating, at_least in db.execute(
+        "SELECT day, on_threshold_blue_w, on_threshold_white_w, heating_min, at_least FROM prediction WHERE day >= ?",
+        (since.isoformat(),)
+    ):
+        found[date.fromisoformat(day)] = dict(blue_w=blue, white_w=white, heating_min=heating, at_least=bool(at_least))
+    for day, solar, night, full, thermostat, power, house, note in db.execute(
+        "SELECT day, solar_min, night_min, full, thermostat_utc, heater_power_w, house_load_w, note"
+        " FROM heating_day WHERE day >= ?", (since.isoformat(),)
+    ):
+        found.setdefault(date.fromisoformat(day), {}).update(
+            solar_min=solar, night_min=night, full=bool(full), thermostat=_dt(thermostat),
+            heater_power_w=power, house_load_w=house, note=note)
+    return [DayEstimate(day, **values) for day, values in sorted(found.items())]
+
+
+def _metering(cfg: Config, meters: EstimateConfig, now: datetime) -> Metering:
+    # Une panne des compteurs ne doit pas masquer l'état du chauffe-eau.
+    midnight = day_start(now, cfg.heater.timezone)
+    consumption = production = Meter([], 0.0, None)
+    estimates: list[DayEstimate] = []
+    try:
+        with closing(read_only(meters.zelec_store)) as db:
+            consumption = _meter(db, zelec.CONSUMPTION, midnight, now)
+            production = _meter(db, zelec.PRODUCTION, midnight, now)
+        if meters.store.exists():  # créée par la première estimation, à 6h
+            with closing(read_only(meters.store)) as db:
+                estimates = _estimates(db, now.date() - timedelta(days=_HISTORY_DAYS))
+    except sqlite3.Error as exc:
+        return Metering(consumption, production, estimates, str(exc))
+    return Metering(consumption, production, estimates)
+
+
+def read(cfg: Config, now: datetime, meters: EstimateConfig | None = None) -> Snapshot:
     midnight = day_start(now, cfg.heater.timezone).isoformat()
     last_day = (now - timedelta(days=1)).isoformat()
-    with closing(sqlite3.connect(f"{cfg.journal_path.absolute().as_uri()}?mode=ro", uri=True, timeout=5)) as db:
+    with closing(read_only(cfg.journal_path)) as db:
         row = db.execute(
             "SELECT ts_utc, pv_w, pv_report_utc, tempo, on_wanted, reason, dry_run, config_hash"
             " FROM tick ORDER BY ts_utc DESC LIMIT 1"
@@ -140,4 +231,5 @@ def read(cfg: Config, now: datetime) -> Snapshot:
             clock=_clock(db),
             enphase_failure=_last_failure(db, last_day, ("enphase:",)),
             tempo_failure=_last_failure(db, last_day, ("tempo:", "tempo demain:")),
+            metering=_metering(cfg, meters, now) if meters else None,
         )

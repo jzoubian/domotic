@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import json
 from collections.abc import Callable
 from dataclasses import dataclass
 from datetime import datetime, timedelta
@@ -14,7 +13,8 @@ from domotic.manual import Manual
 from domotic.tempo import season_start
 from domotic.water_heater import Tempo
 from domotic.web import settings
-from domotic.web.readings import Clock, Failure, Snapshot, TempoRow, day_start
+from domotic.web.chart import Series, line_chart
+from domotic.web.readings import BIN, Clock, DayEstimate, Failure, Metering, Snapshot, TempoRow, day_start
 
 _MONTHS = ("janv.", "févr.", "mars", "avr.", "mai", "juin", "juil.", "août", "sept.", "oct.", "nov.", "déc.")
 _DAYS = ("lun.", "mar.", "mer.", "jeu.", "ven.", "sam.", "dim.")
@@ -201,7 +201,7 @@ def _home(cfg: Config, snap: Snapshot, now: datetime) -> str:
         return ""
     today = now.astimezone(cfg.heater.timezone).date()
     return (
-        f'<a class="card" href="{ENLIGHTEN.path}"><h2>Enlighten</h2>{_production(cfg, snap, now)}</a>'
+        f'<a class="card" href="{MONITORING.path}"><h2>Production</h2>{_production(cfg, snap, now)}{_meters_now(cfg, snap, now)}</a>'
         f'<a class="card" href="{TEMPO.path}"><h2>Tempo</h2>{_tempo_pair(snap, today)}</a>'
     )
 
@@ -246,6 +246,7 @@ def _heater(cfg: Config, snap: Snapshot, now: datetime) -> str:
     ranges = ", ".join(f"{r.start:%H:%M} – {r.end:%H:%M}" for r in p.offpeak) or "aucune"
     return (
         f"<section><h2>Commande manuelle</h2>{buttons}</section>"
+        + _forecast(cfg, snap, now)
         + _config_card(HEATER, cfg, [])
         + "<section><h2>Autres réglages</h2>" + _rows([
             ("Heures creuses", ranges),
@@ -255,6 +256,87 @@ def _heater(cfg: Config, snap: Snapshot, now: datetime) -> str:
             ("Consommation supposée de la maison", _watts(p.house_load_w)),
             ("Serveur NTP", cfg.ntp_server),
         ]) + '<p class="sub">Modifiables dans le fichier de configuration.</p></section>'
+    )
+
+
+def _minutes(value: float | None) -> str:
+    return "—" if value is None else _duration(timedelta(minutes=round(value)))
+
+
+def _optional_watts(value: float | None) -> str:
+    return "—" if value is None else _watts(value)
+
+
+def _forecast(cfg: Config, snap: Snapshot, now: datetime) -> str:
+    """Prévisions de 6h, à comparer aux réglages : le contrôleur ne s'en sert pas."""
+    m, p, tz = snap.metering, cfg.heater, cfg.heater.timezone
+    if m is None:
+        return ""
+    title = "<h2>Prévisions d'après les compteurs</h2>"
+    if m.error:
+        return f"<section>{title}{_meters_note(snap, now, tz)}</section>"
+    if not m.estimates:
+        return f'<section>{title}<p class="sub">Première estimation demain à 6h.</p></section>'
+
+    today = p.heating_day(now)[0].astimezone(tz).date()
+    current = next((e for e in m.estimates if e.day == today), DayEstimate(today))
+    late = "" if current.day in {e.day for e in m.estimates if e.heating_min is not None or e.blue_w is not None} \
+        else _note("warn", "Pas de prévision aujourd'hui : mesures insuffisantes, ou estimation non lancée")
+    at_least = "au moins " if current.at_least else ""
+
+    def points(value: Callable[[DayEstimate], float | None]) -> list[tuple[float, float]]:
+        return [((e.day - today).days, v) for e in m.estimates if (v := value(e)) is not None]
+
+    def chart(label: str, series: list[Series], value: Callable[[float], str], min_top: float,
+              reference: tuple[float, str] | None) -> str:
+        first = min((x for s in series for x, _ in s.points), default=0)
+        span = max(7, int(-first))
+        ticks = [(x, f"{(d := today + timedelta(days=x)).day}/{d.month}") for x in (-span, -span // 2, 0)]
+        return line_chart(label, series, (-span - 0.5, 0.5), ticks,
+                          lambda x: _day(today + timedelta(days=round(x))), value, min_top, reference)
+
+    def total_h(e: DayEstimate) -> float | None:
+        return None if e.solar_min is None or e.night_min is None else (e.solar_min + e.night_min) / 60
+
+    thresholds = chart(
+        "Seuil de démarrage solaire prévu, en watts",
+        [Series("Jour bleu", "s1", points(lambda e: e.blue_w), 1.5),
+         Series("Jour blanc", "s2", points(lambda e: e.white_w), 1.5)], _watts, 1500, None)
+    target_h = p.heating_target / timedelta(hours=1)
+    heating = chart(
+        "Temps de chauffe par jour, en heures",
+        [Series("Prévu", "s1", points(lambda e: None if e.heating_min is None else e.heating_min / 60), 1.5),
+         Series("Mesuré", "s2", points(total_h), 1.5, dots=True)],
+        lambda h: _minutes(h * 60), 3, (target_h, f"Réglage actuel {_duration(p.heating_target)}"))
+
+    def cut(e: DayEstimate) -> str:
+        if e.full:
+            return _when(e.thermostat, now, tz) if e.thermostat else "déjà chaud"
+        return e.note or ("non atteinte" if total_h(e) is not None else "—")
+
+    history = "".join(
+        f"<tr><td>{_day(e.day)}</td><td>{_optional_watts(e.blue_w)}</td><td>{_optional_watts(e.white_w)}</td>"
+        f"<td>{_minutes(e.heating_min)}</td><td>{_minutes(e.solar_min)}</td><td>{_minutes(e.night_min)}</td>"
+        f"<td>{escape(cut(e))}</td><td>{_optional_watts(e.heater_power_w)}</td><td>{_optional_watts(e.house_load_w)}</td></tr>"
+        for e in reversed(m.estimates)
+    )
+    return (
+        f'<section>{title}<p class="sub">Calculées à 6h, pour information : le contrôleur garde ses réglages.</p>{late}'
+        + _rows([
+            ("Seuil prévu, jour bleu", f"{_optional_watts(current.blue_w)} (réglage {_watts(p.on_threshold_w(Tempo.BLUE))})"),
+            ("Seuil prévu, jour blanc", f"{_optional_watts(current.white_w)} (réglage {_watts(p.on_threshold_w(Tempo.WHITE))})"),
+            ("Temps de chauffe prévu",
+             f"{at_least if current.heating_min is not None else ''}{_minutes(current.heating_min)}"
+             f" (réglage {_duration(p.heating_target)})"),
+        ])
+        + (_note("info", "Certains jours, le Shelly s'est ouvert avant la coupure du thermostat : "
+                         "le besoin réel peut être plus long") if current.at_least else "")
+        + f"</section><section><h2>Seuil de démarrage solaire (W)</h2>{thresholds}</section>"
+        f"<section><h2>Temps de chauffe (h)</h2>{heating}"
+        '<details id="estimates"><summary>Tableau par jour</summary><div class="scroll"><table><thead><tr><th>Jour</th>'
+        "<th>Seuil bleu prévu</th><th>Seuil blanc prévu</th><th>Chauffe prévue</th><th>Soleil mesuré</th>"
+        "<th>Nuit mesurée</th><th>Coupure du thermostat</th><th>Ballon</th><th>Maison la nuit</th></tr></thead>"
+        f"<tbody>{history}</tbody></table></div></details></section>"
     )
 
 
@@ -293,7 +375,7 @@ def _prices(cfg: Config, snap: Snapshot, now: datetime) -> str:
     )
 
 
-# --- Enlighten --------------------------------------------------------------
+# --- Suivi : production et consommation -------------------------------------
 
 
 def _production(cfg: Config, snap: Snapshot, now: datetime) -> str:
@@ -324,86 +406,81 @@ def _token_note(snap: Snapshot, now: datetime, tz: ZoneInfo) -> str:
     return _note("ok", f"Valable jusqu'au {text} (encore {left.days} j)")
 
 
-_W, _H, _LEFT, _RIGHT, _TOP, _BOTTOM = 360, 190, 40, 8, 14, 22
-_HOUR_MIN, _HOUR_MAX = 5, 22  # du lever au coucher du soleil en juin, en heure légale
+def _meters_note(snap: Snapshot, now: datetime, tz: ZoneInfo) -> str:
+    m = snap.metering
+    if m is None:
+        return _note("info", "Compteurs Zélec non installés, ou configuration illisible")
+    if m.error:
+        return _note("bad", f"Relevés des compteurs illisibles : {m.error}")
+    if m.consumption.last is None:
+        return _note("warn", "Aucun relevé des compteurs aujourd'hui")
+    if now - m.consumption.last > timedelta(minutes=5):
+        return _note("warn", f"Compteurs muets depuis {_age(now - m.consumption.last)}")
+    return ""
 
 
-def _chart(cfg: Config, snap: Snapshot, now: datetime) -> str:
+def _meters_now(cfg: Config, snap: Snapshot, now: datetime) -> str:
+    """Puissances mesurées, moyennées sur la dernière tranche de 5 min."""
+    m = snap.metering
+    if m is None:
+        return ""
+    fresh = m.consumption.last is not None and now - m.consumption.last <= timedelta(minutes=5)
+    rows = [(f"{name} mesurée", _watts(meter.watts[-1][1]) if fresh and meter.watts else "—")
+            for name, meter in (("Production", m.production), ("Consommation", m.consumption))]
+    return _rows(rows) + _meters_note(snap, now, cfg.heater.timezone)
+
+
+def _meters_card(cfg: Config, snap: Snapshot, now: datetime) -> str:
+    m = snap.metering
+    if m is None:
+        return f"<section><h2>Compteurs Zélec</h2>{_meters_note(snap, now, cfg.heater.timezone)}</section>"
+    energy = _rows([("Produit aujourd'hui", _kwh(m.production.kwh)), ("Consommé aujourd'hui", _kwh(m.consumption.kwh))])
+    return f"<section><h2>Compteurs Zélec</h2>{_meters_now(cfg, snap, now)}{energy}</section>"
+
+
+def _kwh(value: float) -> str:
+    return f"{value:.1f}\u00a0kWh".replace(".", ",")
+
+
+def _day_chart(cfg: Config, snap: Snapshot, now: datetime) -> str:
+    """Productions et consommation du jour, avec le seuil de marche solaire en vigueur."""
     tz = cfg.heater.timezone
     start = day_start(now, tz)
-    points = []
-    for ts, w in snap.pv_today:
-        hour = (ts - start).total_seconds() / 3600
-        if _HOUR_MIN <= hour <= _HOUR_MAX:
-            points.append((hour, w, f"{ts.astimezone(tz):%H:%M}"))
-    if not points:
-        return '<p class="sub">Pas encore de mesure aujourd\'hui.</p>'
 
+    def hours(points: list[tuple[datetime, float]]) -> list[tuple[float, float]]:
+        return [((ts - start).total_seconds() / 3600, w) for ts, w in points]
+
+    m, bin_h = snap.metering, BIN / timedelta(hours=1)
+    # Remontées Enphase toutes les 15 min environ : on coupe quand il en manque au moins une.
+    series = [Series("Production Enlighten", "s1", hours(snap.pv_today), 0.5)]
+    if m is not None:
+        series += [Series("Production mesurée", "s3", hours(m.production.watts), 2.5 * bin_h),
+                   Series("Consommation mesurée", "s2", hours(m.consumption.watts), 2.5 * bin_h)]
     color = Tempo(snap.tick.tempo) if snap.tick else Tempo.UNKNOWN
+    # Jour rouge : aucune production ne lance la chauffe.
     threshold = None if cfg.heater.is_red(color, now.astimezone(tz)) else cfg.heater.on_threshold_w(color)
-    top = max(3000, threshold or 0, *(w for _, w, _ in points))
-    top = -(-top // 1000) * 1000
-
-    def x(h: float) -> float:
-        return _LEFT + (h - _HOUR_MIN) / (_HOUR_MAX - _HOUR_MIN) * (_W - _LEFT - _RIGHT)
-
-    def y(w: float) -> float:
-        return _H - _BOTTOM - w / top * (_H - _TOP - _BOTTOM)
-
-    grid = "".join(
-        f'<line class="grid" x1="{_LEFT}" x2="{_W - _RIGHT}" y1="{y(v):.1f}" y2="{y(v):.1f}"/>'
-        f'<text x="{_LEFT - 6}" y="{y(v) + 4:.1f}" text-anchor="end">{v}</text>'
-        for v in range(0, int(top) + 1, 1000)
-    ) + "".join(
-        f'<text x="{x(h):.1f}" y="{_H - 5}" text-anchor="middle">{h} h</text>' for h in (6, 9, 12, 15, 18, 21)
+    chart = line_chart(
+        "Production et consommation du jour en watts", series, (0, 24), [(h, f"{h} h") for h in range(0, 25, 6)],
+        lambda h: f"{(start + timedelta(hours=h)).astimezone(tz):%H:%M}", _watts, 3000,
+        None if threshold is None else (threshold, f"Seuil de chauffe {_watts(threshold)}"),
     )
-    # Un trou de mesure reste un trou : pas de trait qui invente une production.
-    # Remontées espacées d'environ 15 min : on coupe quand il en manque au moins une.
-    max_gap_h = 0.5
-    runs: list[list[tuple[float, float]]] = []
-    previous = None
-    for h, w, _ in points:
-        if previous is None or h - previous > max_gap_h:
-            runs.append([])
-        runs[-1].append((x(h), y(w)))
-        previous = h
-    line = "".join("M" + "L".join(f"{a:.1f} {b:.1f}" for a, b in run) for run in runs)
-    area = "".join(
-        f"M{run[0][0]:.1f} {y(0):.1f}L" + "L".join(f"{a:.1f} {b:.1f}" for a, b in run) + f"L{run[-1][0]:.1f} {y(0):.1f}Z"
-        for run in runs
+    by_hour: dict[int, dict[str, list[float]]] = {}
+    for s in series:
+        for h, w in s.points:
+            by_hour.setdefault(int(h), {}).setdefault(s.name, []).append(w)
+    if not by_hour:
+        return chart
+    head = "".join(f"<th>{escape(s.name)}</th>" for s in series)
+    body = "".join(
+        f"<tr><td>{(start + timedelta(hours=h)).astimezone(tz):%H} h</td>" + "".join(
+            f"<td>{_watts(sum(ws) / len(ws)) if (ws := by_hour[h].get(s.name)) else '—'}</td>" for s in series) + "</tr>"
+        for h in sorted(by_hour)
     )
-    end_x, end_y = runs[-1][-1]
-    threshold_mark = "" if threshold is None else (  # jour rouge : aucune production ne lance la chauffe
-        f'<line class="threshold" x1="{_LEFT}" x2="{_W - _RIGHT}" y1="{y(threshold):.1f}" y2="{y(threshold):.1f}"/>'
-        f'<text x="{_LEFT + 4}" y="{y(threshold) - 5:.1f}">Seuil de chauffe {_watts(threshold)}</text>'
-    )
-    data = json.dumps([[round(x(h), 1), round(y(w), 1), label, _watts(w)] for h, w, label in points])
-    data = data.replace("<", "\\u003c")
-
-    hours: dict[int, list[float]] = {}
-    for h, w, _ in points:
-        hours.setdefault(int(h), []).append(w)
-    table = "".join(
-        f"<tr><td>{h} h – {h + 1} h</td><td>{_watts(sum(ws) / len(ws))}</td><td>{_watts(max(ws))}</td></tr>"
-        for h, ws in hours.items()
-    )
-    return f"""<div class="chart">
-<svg viewBox="0 0 {_W} {_H}" role="img" aria-label="Production du jour en watts, détail dans le tableau">
-{grid}
-<path class="area" d="{area}"/>
-{threshold_mark}
-<path class="line" d="{line}"/>
-<circle class="dot" cx="{end_x:.1f}" cy="{end_y:.1f}" r="4"/>
-<line class="cross" y1="{_TOP}" y2="{_H - _BOTTOM}" visibility="hidden"/>
-</svg>
-<p class="tip" aria-live="polite">Toucher la courbe pour lire une valeur</p>
-<script type="application/json">{data}</script>
-</div>
-<details id="hours"><summary>Tableau par heure</summary>
-<table><thead><tr><th>Heure</th><th>Moyenne</th><th>Maximum</th></tr></thead><tbody>{table}</tbody></table></details>"""
+    return (chart + '<details id="hours"><summary>Moyenne par heure</summary><div class="scroll">'
+            f"<table><thead><tr><th>Heure</th>{head}</tr></thead><tbody>{body}</tbody></table></div></details>")
 
 
-def _enlighten(cfg: Config, snap: Snapshot, now: datetime) -> str:
+def _monitoring(cfg: Config, snap: Snapshot, now: datetime) -> str:
     tz = cfg.heater.timezone
     inverters = "".join(
         f"<tr><td>{escape(i.serial)}</td><td>{_watts(i.watts)}</td><td>{_watts(i.max_watts)}</td>"
@@ -411,12 +488,13 @@ def _enlighten(cfg: Config, snap: Snapshot, now: datetime) -> str:
         for i in snap.inverters
     )
     return (
-        f"<section><h2>Production</h2>{_production(cfg, snap, now)}{_failure_note(snap.enphase_failure, now, tz)}</section>"
-        f"<section><h2>Aujourd'hui (W)</h2>{_chart(cfg, snap, now)}</section>"
+        f"<section><h2>Production Enlighten</h2>{_production(cfg, snap, now)}{_failure_note(snap.enphase_failure, now, tz)}</section>"
+        f"{_meters_card(cfg, snap, now)}"
+        f"<section><h2>Aujourd'hui (W)</h2>{_day_chart(cfg, snap, now)}</section>"
         f"<section><h2>Jeton d'accès</h2>{_token_note(snap, now, tz)}</section>"
         '<section><h2>Micro-onduleurs</h2><div class="scroll"><table><thead><tr><th>N° de série</th><th>Puissance</th>'
         f"<th>Max. observé</th><th>Remontée</th></tr></thead><tbody>{inverters}</tbody></table></div></section>"
-        + _config_card(ENLIGHTEN, cfg, [("Passerelle", cfg.enphase_host)])
+        + _config_card(MONITORING, cfg, [("Passerelle", cfg.enphase_host)])
     )
 
 
@@ -519,8 +597,8 @@ def failure(exc: Exception) -> str:
 
 
 HOME = Panel("/", "Accueil", _home)
-ENLIGHTEN = Panel("/enlighten", "Enlighten", _enlighten, settings.ENLIGHTEN)
+MONITORING = Panel("/suivi", "Suivi", _monitoring, settings.ENLIGHTEN)
 TEMPO = Panel("/tempo", "Tempo", _tempo, settings.TEMPO)
 HEATER = Panel("/chauffe-eau", "Chauffe-eau", _heater, settings.HEATER)
 PRICES = Panel("/tarifs", "Tarifs", _prices, settings.PRICES)
-PANELS = (HOME, HEATER, ENLIGHTEN, TEMPO, PRICES)
+PANELS = (HOME, HEATER, MONITORING, TEMPO, PRICES)
