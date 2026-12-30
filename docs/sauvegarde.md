@@ -60,8 +60,12 @@ suit leur évolution.
    `https://www.googleapis.com/auth/drive.file`. La documentation de rclone
    propose des accès plus larges, inutiles ici.
 5. *Audience* → **Publish app**. En mode *Testing*, l'autorisation expire au
-   bout de 7 jours. Si le bouton est grisé, Google demande d'abord l'adresse
-   d'une page d'accueil et d'une page de confidentialité (*Branding*).
+   bout de 7 jours. Si le bouton est grisé, remplir d'abord *Branding* :
+   - page d'accueil : `https://github.com/jzoubian/domotic` ;
+   - règles de confidentialité :
+     `https://github.com/jzoubian/domotic/blob/main/docs/confidentialite.md`
+     ([page](confidentialite.md)) ;
+   - domaine autorisé : `github.com`.
 6. *Clients* → *Create client*, type **Desktop app**. Garder l'identifiant et le
    code secret (§2).
 
