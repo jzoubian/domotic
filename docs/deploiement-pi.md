@@ -188,7 +188,9 @@ refuse de démarrer sans eux, alors que l'ancien les ignore : compléter
 services.
 
 **Ajouter les compteurs Zélec.** Procédure dans
-[branchement-zelec.md](branchement-zelec.md), §7. `uv sync` désinstalle les extras
+[branchement-zelec.md](branchement-zelec.md), §7. Logiciel installé le 2026-12-30
+à 12h58, avant le câblage ; l'ancienne version est gardée sur le Pi dans
+`~/avant-zelec`, avec l'ancien `web.toml`. `uv sync` désinstalle les extras
 qu'on ne lui cite pas : garder `--extra web --extra pi` à chaque mise à jour.
 
 **Changer la configuration.** Modifier `/etc/domotic/controller/config.toml` : le
