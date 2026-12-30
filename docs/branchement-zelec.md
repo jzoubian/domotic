@@ -191,7 +191,7 @@ ne change rien à la chauffe.
 | Programme | Rôle | Lancement |
 |---|---|---|
 | `domotic-zelec` | Compte les impulsions, écrit un relevé par compteur et par minute dans `zelec.sqlite` | service permanent |
-| `domotic-estimate` | Estime la puissance du ballon et son temps de chauffe, prévoit le seuil solaire ; écrit `estimate.sqlite` (méthode : [PLAN, §7](../PLAN.md)) | chaque jour à 6h |
+| `domotic-estimate` | Estime la puissance du ballon et son temps de chauffe, prévoit l'excédent minimal pour chauffer au soleil ; écrit `estimate.sqlite` (méthode : [PLAN, §7](../PLAN.md)) | chaque jour à 6h |
 
 Copier le projet ([déploiement, §6](deploiement-pi.md)), puis sur le Pi n°1 :
 

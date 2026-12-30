@@ -18,7 +18,13 @@ Shelly, le ballon aurait pu chauffer plus : ce temps est un minimum.
 La prévision du jour est la moyenne des dernières mesures valides. Elle est
 enregistrée pour l'affichage : le contrôleur ne la lit pas.
 
-`measure_day` et `predict` sont pures ; `run` lit et écrit les bases.
+Le seuil solaire porte sur l'excédent, production moins maison : au-dessus de
+`required_surplus_w`, chauffer coûte moins cher qu'en heures creuses. `balance`
+mesure cet excédent ; pendant la chauffe, la puissance du ballon est retirée de
+la consommation, sinon la chauffe effacerait l'excédent qui la justifie.
+
+`measure_day`, `predict`, `house_load` et `balance` sont pures ; `run` lit et
+écrit les bases.
 """
 
 from __future__ import annotations
@@ -60,6 +66,7 @@ class EstimateConfig:
     min_night_heating: timedelta
     average_count: int
     max_age_days: int
+    surplus_window: timedelta
 
 
 def load_config(path: Path) -> EstimateConfig:
@@ -77,7 +84,10 @@ def load_config(path: Path) -> EstimateConfig:
         min_night_heating=timedelta(minutes=raw["min_night_heating_min"]),
         average_count=int(raw["average_count"]),
         max_age_days=int(raw["max_age_days"]),
+        surplus_window=timedelta(minutes=raw["surplus_window_min"]),
     )
+    if not cfg.surplus_window > timedelta(0):
+        raise ValueError("estimate : surplus_window_min doit être > 0")
     if not (0 < cfg.min_coverage <= 1 and cfg.average_count >= 1 and cfg.max_age_days >= 1):
         raise ValueError("estimate : min_coverage entre 0 et 1, average_count et max_age_days au moins 1")
     return cfg
@@ -105,7 +115,6 @@ class HeatingDay:
 class Prediction:
     day: date
     heater_power_w: float | None
-    house_load_w: float | None
     heating: timedelta | None
     at_least: bool  # au moins une journée moyennée sans coupure du thermostat
 
@@ -128,12 +137,28 @@ def _smooth(flags: list[bool]) -> list[bool]:
     return [2 * sum(w) > len(w) for w in windows]
 
 
+def _alone(load: list[Sample], closed: list[Period]) -> list[Sample]:
+    """Relevés pris Shelly ouvert : la maison sans le ballon."""
+    return [s for s in load if not any(s.start < end and start < s.end for start, end in closed)]
+
+
+def _before(alone: list[Sample], start: datetime, cfg: EstimateConfig) -> list[float]:
+    """Puissance de la maison avant une fermeture ; vide si trop peu de relevés."""
+    watts = [s.watts for s in alone if start - cfg.house_window <= s.start and s.end <= start]
+    return watts if len(watts) >= _MIN_HOUSE_SAMPLES else []
+
+
+def _heating(inside: list[Sample], base: float, heater: Params) -> list[bool]:
+    """Le ballon chauffe-t-il pendant chacun de ces relevés, pris Shelly fermé ?"""
+    return _smooth([s.watts - base >= heater.heater_power_w / 2 for s in inside])
+
+
 def measure_day(day: date, load: list[Sample], closed: list[Period], heater: Params, cfg: EstimateConfig) -> HeatingDay:
     """`load` : consommation, depuis au moins `house_window` avant la première fermeture."""
     runs = [(start, end) for start, end in closed if end - start >= _SHORTEST_RUN]
     if not runs:
         return HeatingDay(day, note="aucune chauffe commandée")
-    alone = [s for s in load if not any(s.start < end and start < s.end for start, end in closed)]
+    alone = _alone(load, closed)
 
     solar = night = timedelta()
     full, last_heating = False, None
@@ -142,16 +167,14 @@ def measure_day(day: date, load: list[Sample], closed: list[Period], heater: Par
     night_excess: list[float] = []
     night_heating = timedelta()
     for start, end in runs:
-        before = [s.watts for s in alone if start - cfg.house_window <= s.start and s.end <= start]
-        if len(before) >= _MIN_HOUSE_SAMPLES:
-            house = before
+        house = _before(alone, start, cfg) or house
         inside = [s for s in load if start <= s.start and s.end <= end]
         # Les relevés à cheval sur la fermeture et l'ouverture sont écartés : une minute de chaque côté.
         expected = (end - start - timedelta(minutes=2)).total_seconds()
         if not house or not inside or sum(s.duration_s for s in inside) < cfg.min_coverage * expected:
             return HeatingDay(day, note="relevés du compteur incomplets")
         base = _midmean(house)
-        flags = _smooth([s.watts - base >= heater.heater_power_w / 2 for s in inside])
+        flags = _heating(inside, base, heater)
         heated = (end - start) * (sum(flags) / len(flags))
         if any(flags):
             last_heating = max(s.end for s, on in zip(inside, flags) if on)
@@ -186,18 +209,58 @@ def predict(day: date, measured: list[HeatingDay], cfg: EstimateConfig) -> Predi
     return Prediction(
         day,
         heater_power_w=mean([d.heater_power_w for d in recent if d.heater_power_w is not None][:cfg.average_count]),
-        house_load_w=mean([d.house_load_w for d in recent if d.house_load_w is not None][:cfg.average_count]),
         heating=None if heating_s is None else timedelta(seconds=heating_s),
         at_least=any(not d.full for d in heating_days),
     )
 
 
-def on_threshold_w(prediction: Prediction, heater: Params, tempo: Tempo) -> float | None:
-    """Seuil de marche solaire du contrôleur, avec les puissances mesurées à la place des supposées."""
-    if prediction.heater_power_w is None or prediction.house_load_w is None:
-        return None
-    measured = replace(heater, heater_power_w=prediction.heater_power_w, house_load_w=prediction.house_load_w)
-    return measured.on_threshold_w(tempo)
+def required_surplus_w(heater_power_w: float, heater: Params, tempo: Tempo) -> float:
+    """Excédent à partir duquel chauffer coûte moins cher qu'en heures creuses.
+
+    C'est la formule du contrôleur, sans la maison : l'excédent l'a déjà déduite.
+    """
+    return replace(heater, heater_power_w=heater_power_w, house_load_w=0).off_threshold_w(tempo)
+
+
+# --- Excédent mesuré --------------------------------------------------------
+
+
+@dataclass(frozen=True)
+class Balance:
+    """Moyennes sur `surplus_window`."""
+
+    house_w: float  # consommation sans le ballon
+    surplus_w: float  # production moins maison ; négatif si la maison achète
+
+
+def house_load(load: list[Sample], closed: list[Period], heater_power_w: float, heater: Params,
+               cfg: EstimateConfig) -> list[Sample]:
+    """Consommation sans le ballon. Les relevés à cheval sur une manœuvre du Shelly sont écartés."""
+    alone = _alone(load, closed)
+    out = list(alone)
+    house: list[float] = []
+    for start, end in closed:
+        house = _before(alone, start, cfg) or house
+        if not house:
+            continue  # niveau de la maison inconnu : on ne sait pas si le ballon chauffe
+        inside = [s for s in load if start <= s.start and s.end <= end]
+        out += [replace(s, wh=s.wh - heater_power_w * s.duration_s / 3600) if on else s
+                for s, on in zip(inside, _heating(inside, _midmean(house), heater))]
+    return sorted(out, key=lambda s: s.start)
+
+
+def balance(house: list[Sample], production: list[Sample], until: datetime, cfg: EstimateConfig) -> Balance | None:
+    """Bilan sur la fenêtre qui finit à `until` ; None si les relevés ne la couvrent pas assez."""
+
+    def mean_w(samples: list[Sample]) -> float | None:
+        inside = [s for s in samples if until - cfg.surplus_window <= s.start and s.end <= until]
+        seconds = sum(s.duration_s for s in inside)
+        if seconds < cfg.min_coverage * cfg.surplus_window.total_seconds():
+            return None
+        return 3600 * sum(s.wh for s in inside) / seconds
+
+    house_w, production_w = mean_w(house), mean_w(production)
+    return None if house_w is None or production_w is None else Balance(house_w, production_w - house_w)
 
 
 # --- Bases de données -------------------------------------------------------
@@ -224,9 +287,8 @@ CREATE TABLE IF NOT EXISTS heating_day (
 CREATE TABLE IF NOT EXISTS prediction (
     day TEXT PRIMARY KEY,
     heater_power_w REAL,
-    house_load_w REAL,
-    on_threshold_blue_w REAL,
-    on_threshold_white_w REAL,
+    required_surplus_blue_w REAL,
+    required_surplus_white_w REAL,
     heating_min REAL,
     at_least INTEGER NOT NULL,
     computed_utc TEXT NOT NULL,
@@ -268,6 +330,8 @@ def run(cfg: EstimateConfig, now: datetime) -> Prediction:
 def _save(cfg: EstimateConfig, ctrl: config.Config, now: datetime, measured: list[HeatingDay], p: Prediction) -> None:
     cfg.store.parent.mkdir(parents=True, exist_ok=True)
     stamp = (now.isoformat(), cfg.hash, ctrl.hash)
+    required = [None if p.heater_power_w is None else required_surplus_w(p.heater_power_w, ctrl.heater, tempo)
+                for tempo in (Tempo.BLUE, Tempo.WHITE)]
     with closing(sqlite3.connect(cfg.store)) as db:
         db.executescript(_SCHEMA)
         with db:
@@ -280,9 +344,8 @@ def _save(cfg: EstimateConfig, ctrl: config.Config, now: datetime, measured: lis
                  for d in measured],
             )
             db.execute(
-                "INSERT OR REPLACE INTO prediction VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
-                (p.day.isoformat(), p.heater_power_w, p.house_load_w, on_threshold_w(p, ctrl.heater, Tempo.BLUE),
-                 on_threshold_w(p, ctrl.heater, Tempo.WHITE), _minutes(p.heating), int(p.at_least), *stamp),
+                "INSERT OR REPLACE INTO prediction VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)",
+                (p.day.isoformat(), p.heater_power_w, *required, _minutes(p.heating), int(p.at_least), *stamp),
             )
 
 

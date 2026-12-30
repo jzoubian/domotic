@@ -9,7 +9,7 @@ from zoneinfo import ZoneInfo
 import pytest
 
 from domotic import config, estimate, zelec
-from domotic.estimate import HeatingDay, measure_day, on_threshold_w, predict
+from domotic.estimate import HeatingDay, balance, house_load, measure_day, predict, required_surplus_w
 from domotic.journal import Journal
 from domotic.water_heater import Tempo
 from domotic.zelec import Sample
@@ -119,16 +119,38 @@ def test_prediction_averages_the_last_valid_measurements():
     measured += [day(15, 60, full=True), day(16)]  # chauffe au soleil sans mesure de nuit, puis absence
     p = predict(date(2026, 12, 17), measured, CFG)
     assert minutes(p.heating) == pytest.approx((60 + 114 + 113 + 112 + 111) / 5)
-    assert p.heater_power_w == 2700 and p.house_load_w == pytest.approx(212)
+    assert p.heater_power_w == 2700
     assert not p.at_least
     assert predict(date(2026, 12, 17), measured + [day(16, 180, full=False)], CFG).at_least
     assert predict(date(2027, 3, 1), measured, CFG).heating is None  # trop ancien
 
 
-def test_predicted_threshold_uses_the_measured_powers():
-    p = predict(date(2026, 12, 17), [day(16, 120, power=2400, house=200)], CFG)
-    assert on_threshold_w(p, HEATER, Tempo.BLUE) == pytest.approx(200 + 2400 * (1 - 13.56 / 16.54) + 400)
-    assert on_threshold_w(predict(date(2026, 12, 17), [], CFG), HEATER, Tempo.BLUE) is None
+@pytest.mark.parametrize("tempo", [Tempo.BLUE, Tempo.WHITE])
+def test_at_the_required_surplus_an_hour_of_heating_costs_the_same_as_at_night(tempo):
+    power, price = 2.4, HEATER.prices[tempo]
+    surplus = required_surplus_w(1000 * power, HEATER, tempo) / 1000
+    assert (power - surplus) * price.peak == pytest.approx(power * price.offpeak)
+
+
+def production(watts, start=at(5), end=at(18)):
+    return [Sample(start + i * MINUTE, 60, watts / 60) for i in range((end - start) // MINUTE)]
+
+
+def test_heating_does_not_consume_the_surplus_that_justifies_it():
+    # 1500 W de soleil, maison 250 W ; le thermostat coupe à 12h, Shelly fermé jusqu'à 13h.
+    closed = [(at(11), at(13))]
+    house = house_load(consumption([(at(11), at(12))]), closed, 2700, HEATER, CFG)
+    for until in (at(10, 30), at(11, 30), at(12, 40), at(13, 30)):
+        b = balance(house, production(1500), until, CFG)
+        assert b.house_w == pytest.approx(250, abs=30) and b.surplus_w == pytest.approx(1250, abs=30)
+
+
+def test_surplus_follows_the_daytime_house_and_is_unknown_without_samples():
+    busy = lambda ts: 1200 if at(10) <= ts < at(14) else 250
+    house = house_load(consumption([], house_w=busy), [], 2700, HEATER, CFG)
+    assert balance(house, production(1500), at(12), CFG).surplus_w == pytest.approx(300, abs=30)
+    assert balance(house, production(0), at(12), CFG).surplus_w == pytest.approx(-1200, abs=30)
+    assert balance(house, production(1500, end=at(11)), at(12), CFG) is None
 
 
 @pytest.fixture
@@ -164,7 +186,7 @@ def test_daily_run_reads_the_journal_and_stores_the_prediction_without_touching_
     stored = sqlite3.connect(cfg.store)
     [(d, night, full)] = stored.execute("SELECT day, night_min, full FROM heating_day WHERE night_min IS NOT NULL").fetchall()
     assert (d, full) == ("2026-12-26", 1) and night == pytest.approx(120, abs=2)
-    [(blue, white)] = stored.execute("SELECT on_threshold_blue_w, on_threshold_white_w FROM prediction").fetchall()
-    assert 1050 < blue < white < 1250
+    [(blue, white)] = stored.execute("SELECT required_surplus_blue_w, required_surplus_white_w FROM prediction").fetchall()
+    assert 470 < blue < 500 < white < 560
     stored.close()
     assert before == (ctrl.path.read_text(), ctrl.journal_path.read_bytes())

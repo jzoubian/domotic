@@ -263,6 +263,24 @@ def test_measured_power_and_energy_are_shown(site):
     assert "Production Enlighten" in page and "Consommation mesurée" in page
 
 
+def test_measured_surplus_is_compared_with_the_required_one(site):
+    url, path, journal = site
+    now = datetime.now(timezone.utc)
+    tz = config.load(path).heater.timezone
+    if now.astimezone(tz).hour == 0 and now.astimezone(tz).minute < 5:
+        pytest.skip("la journée affichée vient de commencer")
+    journal.tick(ts=now, pv=None, tempo=Tempo.BLUE, on_wanted=False, reason="", dry_run=True, error=None)
+    db = zelec.open_store(estimate.load_config(path.parent / "zelec.toml").zelec_store)
+    db.executemany("INSERT INTO sample VALUES (?, 60, ?, ?, ?, 'h')", [
+        ((now - timedelta(minutes=m)).isoformat(timespec="milliseconds"), meter, wh, wh)
+        for m in range(1, 40) for meter, wh in (("consommation", 10), ("production", 30))])
+    db.commit()
+    db.close()
+    page = fetch(f"{url}/suivi")[1]
+    assert "1\u202f200\u00a0W" in page and "Excédent suffisant" in page  # 1800 W de soleil, maison 600 W
+    assert "Ballon pas encore mesuré" in page and "Seuil de chauffe" in page
+
+
 def store_estimate(path, now, **changes):
     cfg = estimate.load_config(path.parent / "zelec.toml")
     ctrl = config.load(path)
@@ -280,8 +298,7 @@ def test_forecast_is_shown_next_to_the_settings_in_force(site):
     assert "Première estimation" in fetch(f"{url}/chauffe-eau")[1] or "illisibles" in fetch(f"{url}/chauffe-eau")[1]
     store_estimate(path, now, full=True, thermostat=now - timedelta(hours=8))
     page = fetch(f"{url}/chauffe-eau")[1]
-    threshold = 210 + 2650 * (1 - 13.56 / 16.54) + 400
-    assert f"{threshold:,.0f}".replace(",", "\u202f") in page and "réglage 1\u202f24" in page
+    assert f"{2650 * (1 - 13.56 / 16.54):.0f}\u00a0W" in page and "2\u202f650\u00a0W (réglage 3\u202f000\u00a0W)" in page
     assert "2 h 05" in page and "au moins" not in page
     store_estimate(path, now, full=False)
     assert "au moins 2 h 05" in fetch(f"{url}/chauffe-eau")[1]

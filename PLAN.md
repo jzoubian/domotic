@@ -170,12 +170,18 @@ Prix en centimes d'euro TTC par kWh, relevés le 2026-12-20. Ces seuils supposen
 | Puissance du ballon | Écart moyen pendant la chauffe, **la nuit seulement** ; écarté si la maison varie de plus de `max_house_spread_w` avant la chauffe |
 | Temps de chauffe effectif | Soleil et nuit séparés, puis additionnés, de 6h à 6h |
 
-Chaque jour à 6h, la prévision est la moyenne des 5 dernières mesures valides de moins de 30 jours. Des mesures plutôt que des jours : quand le soleil suffit, il n'y a pas de chauffe de nuit, donc pas de mesure de puissance ce jour-là. Le seuil prévu reprend la formule ci-dessus avec la maison et le ballon mesurés.
+Chaque jour à 6h, la prévision est la moyenne des 5 dernières mesures valides de moins de 30 jours. Des mesures plutôt que des jours : quand le soleil suffit, il n'y a pas de chauffe de nuit, donc pas de mesure de puissance ce jour-là.
 
-Deux biais à connaître avant d'appliquer ces prévisions :
+**Excédent (décision du 2026-12-30).** Le seuil prévu porte sur l'excédent, et non plus sur la production totale. Chauffer coûte moins cher qu'en heures creuses dès que :
 
-- **Le temps de chauffe ne peut que baisser.** Si le Shelly s'ouvre avant la coupure du thermostat, on mesure la durée commandée et non le besoin ; la prévision est alors affichée « au moins ». Appliquée telle quelle, elle réduirait la chauffe jour après jour : il faudra une marge, ou des nuits menées jusqu'à la coupure.
-- **La maison consomme sans doute plus le jour que la nuit.** Le seuil tiré de la nuit serait alors trop bas de cette différence.
+`production − maison ≥ ballon × (1 − prix HC / prix HP)`
+
+- `ballon` est la puissance mesurée la nuit. L'excédent minimal prévu à 6h ne dépend donc que d'elle et des prix : ni consommation supposée, ni hystérésis.
+- `production − maison` est mesuré en continu par les deux compteurs, moyenné sur `surplus_window_min`. Pendant la chauffe, la puissance du ballon est retirée de la consommation.
+
+Le contrôleur garde pour l'instant le seuil fixe du tableau, comparé à la production Enphase. Une fois les mesures validées, la chauffe solaire se déclenchera sur l'excédent. Restera alors à fixer l'hystérésis et la conduite à tenir si les compteurs se taisent.
+
+Un biais à connaître avant d'appliquer le temps de chauffe prévu : **il ne peut que baisser.** Si le Shelly s'ouvre avant la coupure du thermostat, on mesure la durée commandée et non le besoin ; la prévision est alors affichée « au moins ». Appliquée telle quelle, elle réduirait la chauffe jour après jour : il faudra une marge, ou des nuits menées jusqu'à la coupure.
 
 ### Tests du logiciel
 
