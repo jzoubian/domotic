@@ -173,6 +173,9 @@ def measure_day(day: date, load: list[Sample], closed: list[Period], heater: Par
         expected = (end - start - timedelta(minutes=2)).total_seconds()
         if not house or not inside or sum(s.duration_s for s in inside) < cfg.min_coverage * expected:
             return HeatingDay(day, note="relevés du compteur incomplets")
+        if not any(house) or not any(s.wh for s in inside):
+            # Une maison ne descend jamais à 0 W : ce n'est pas un ballon déjà chaud.
+            return HeatingDay(day, note="compteur muet ou non raccordé")
         base = _midmean(house)
         flags = _heating(inside, base, heater)
         heated = (end - start) * (sum(flags) / len(flags))
@@ -260,7 +263,9 @@ def balance(house: list[Sample], production: list[Sample], until: datetime, cfg:
         return 3600 * sum(s.wh for s in inside) / seconds
 
     house_w, production_w = mean_w(house), mean_w(production)
-    return None if house_w is None or production_w is None else Balance(house_w, production_w - house_w)
+    if not house_w or production_w is None:  # maison à 0 W : compteur muet, l'excédent serait faux
+        return None
+    return Balance(house_w, production_w - house_w)
 
 
 # --- Bases de données -------------------------------------------------------

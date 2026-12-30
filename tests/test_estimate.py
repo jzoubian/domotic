@@ -109,6 +109,14 @@ def test_missing_samples_or_no_command_leave_the_day_unmeasured():
     assert measure_day(DAY, consumption([]), [], HEATER, CFG).total is None
 
 
+def test_unwired_meter_is_not_a_tank_already_hot():
+    # Programme en marche, câble absent : des relevés, mais aucune impulsion.
+    silent = [Sample(s.start, 60, 0) for s in consumption([])]
+    d = measure_day(DAY, silent, [(at(2, 50, 27), at(5, 50, 27))], HEATER, CFG)
+    assert d.total is None and "muet" in d.note
+    assert balance(silent, production(1500), at(12), CFG) is None
+
+
 def day(n, total_min=None, full=True, power=None, house=None):
     return HeatingDay(date(2026, 12, n), None if total_min is None else timedelta(), 
                       None if total_min is None else timedelta(minutes=total_min), full, None, power, house)
