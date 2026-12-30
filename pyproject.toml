@@ -20,6 +20,7 @@ web = [
 domotic = "domotic.main:main"
 domotic-zelec = "domotic.zelec:main"
 domotic-estimate = "domotic.estimate:main"
+domotic-backup = "domotic.backup:main"
 domotic-web = "domotic.web.server:main"
 
 [dependency-groups]

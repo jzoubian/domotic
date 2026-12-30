@@ -1,0 +1,24 @@
+[Unit]
+Description=Sauvegarde chiffrée des bases (n'agit pas sur le contrôleur)
+Wants=network-online.target
+After=network-online.target
+
+[Service]
+Type=oneshot
+# Utilisateur à part : seul à lire l'accès au Drive et la clé de chiffrement.
+User=domotic-backup
+# Le Pi 3 n'a pas d'horloge sauvegardée, et les sauvegardes sont rangées par date.
+ExecStartPre=/bin/sh -c 'until [ -e /run/systemd/timesync/synchronized ]; do sleep 10; done'
+ExecStart=/opt/domotic/.venv/bin/domotic-backup --config /etc/domotic/backup.toml
+# Attente de l'heure et envoi compris.
+TimeoutStartSec=1h
+# Le contrôleur et le comptage des impulsions passent d'abord.
+Nice=10
+IOSchedulingClass=idle
+# Seul dossier accessible en écriture : /var/lib/domotic-backup.
+StateDirectory=domotic-backup
+ProtectSystem=strict
+InaccessiblePaths=-/etc/domotic/enphase.token -/etc/domotic/web.pin
+ProtectHome=true
+PrivateTmp=true
+NoNewPrivileges=true

@@ -8,6 +8,7 @@ from datetime import datetime, timedelta
 from html import escape
 from zoneinfo import ZoneInfo
 
+from domotic import backup
 from domotic.config import Config
 from domotic.estimate import required_surplus_w
 from domotic.manual import Manual
@@ -204,7 +205,29 @@ def _home(cfg: Config, snap: Snapshot, now: datetime) -> str:
     return (
         f'<a class="card" href="{MONITORING.path}"><h2>Production</h2>{_production(cfg, snap, now)}{_meters_now(cfg, snap, now)}</a>'
         f'<a class="card" href="{TEMPO.path}"><h2>Tempo</h2>{_tempo_pair(snap, today)}</a>'
+        + _backup_card(snap.backup, now, cfg.heater.timezone)
     )
+
+
+def _backup_card(state: backup.Status | str | None, now: datetime, tz: ZoneInfo) -> str:
+    if state is None:
+        return ""
+    return f"<section><h2>Sauvegarde</h2>{_backup_note(state, now, tz)}</section>"
+
+
+def _backup_note(state: backup.Status | str, now: datetime, tz: ZoneInfo) -> str:
+    if isinstance(state, str):
+        return _note("warn", f"Sauvegarde : {state}")
+    reason = f" — {state.error}" if state.error else ""
+    if state.last_success is None:
+        return _note("bad", f"Jamais réussie{reason}")
+    age = now - state.last_success
+    if age > state.alert_after:
+        return _note("bad", f"Aucune sauvegarde depuis {_age(age)}{reason}")
+    if state.error:
+        return _note("warn", f"Dernier essai échoué, dernière réussie : {_when(state.last_success, now, tz)}{reason}")
+    size = f"{(state.size_bytes or 0) / 1e6:.1f}".replace(".", ",")
+    return _note("ok", f"Réussie, {_when(state.last_success, now, tz)} ({size} Mo)")
 
 
 # --- Chauffe-eau ------------------------------------------------------------

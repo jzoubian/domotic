@@ -9,7 +9,7 @@ from urllib.parse import urlencode
 
 import pytest
 
-from domotic import config, estimate, manual, zelec
+from domotic import backup, config, estimate, manual, zelec
 from domotic.enphase import InverterReport
 from domotic.journal import Journal
 from domotic.ntp import ClockCheck
@@ -31,7 +31,8 @@ def site(tmp_path):
     cfg = config.load(path)
     meters = tmp_path / "zelec.toml"
     meters.write_text((EXAMPLE.parent / "zelec.example.toml").read_text().replace("/var/lib/domotic", str(tmp_path)))
-    server = Server(WebConfig("127.0.0.1", 0, path, tmp_path / "x", 3, 300, meters), PinGuard(lambda: PIN, 3, 300))
+    server = Server(WebConfig("127.0.0.1", 0, path, tmp_path / "x", 3, 300, meters,
+                              tmp_path / "status.json"), PinGuard(lambda: PIN, 3, 300))
     threading.Thread(target=server.serve_forever, args=(0.01,), daemon=True).start()
     journal = Journal(cfg.journal_path, cfg.hash, cfg.text)
     yield f"http://127.0.0.1:{server.server_port}", path, journal
@@ -317,3 +318,20 @@ def test_broken_meters_never_hide_the_heater(site, broken):
         assert status == 200
         assert "production insuffisante" in page or panel == "/suivi"
     assert "illisible" in page  # la dernière page lue : Suivi
+
+
+@pytest.mark.parametrize(("age_h", "error", "shown"), [
+    (5, None, "Réussie"),
+    (30, "rclone copy : jeton expiré", "Dernier essai échoué"),
+    (72, "rclone copy : jeton expiré", "Aucune sauvegarde depuis 3 j"),
+    (72, None, "Aucune sauvegarde depuis 3 j"),  # programme arrêté : aucun essai, donc aucune erreur
+])
+def test_backup_that_stops_working_is_visible(site, tmp_path, age_h, error, shown):
+    url, _, journal = site
+    now = datetime.now(timezone.utc)
+    tick(journal, now)
+    assert "aucune sauvegarde tentée" in fetch(url)[1]
+    backup._write_status(tmp_path / "status.json", backup.Status(
+        now - timedelta(hours=age_h), 400_000, error, timedelta(hours=48)))
+    page = fetch(url)[1]
+    assert shown in page and (error or "") in page

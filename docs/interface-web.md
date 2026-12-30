@@ -22,7 +22,7 @@ son arrêt ne change rien à la chauffe.
 
 | Panneau | Affiché | Modifiable |
 |---|---|---|
-| Accueil | Décision en cours, temps de chauffe cumulé, état du serveur NTP, résumé des autres panneaux | — |
+| Accueil | Décision en cours, temps de chauffe cumulé, état du serveur NTP, résumé des autres panneaux, dernière [sauvegarde](sauvegarde.md) si `backup_status` est renseigné dans `web.toml` | — |
 | Chauffe-eau | Décision, temps de chauffe cumulé depuis 6h, début prévu du complément de nuit, commande manuelle en cours, état du serveur NTP, réglages ; prévisions de l'excédent minimal et du temps de chauffe, avec leur historique | `heating_target_min`, marche forcée, arrêt forcé, retour en automatique |
 | Suivi (`/suivi`, ex-Enlighten) | Production Enlighten, production et consommation des compteurs Zélec, excédent mesuré et excédent minimal, courbes du jour avec la production à partir de laquelle chauffer est rentable (pas le seuil du contrôleur), micro-onduleurs, échéance du jeton, dernière erreur | `max_report_age_min` |
 | Tempo | Couleurs du jour et du lendemain, jours blancs et rouges passés dans la saison, jours précédents, dernière erreur | `retry_s`, `unknown_tempo_is_red_months` |

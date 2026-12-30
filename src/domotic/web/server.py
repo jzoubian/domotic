@@ -40,6 +40,7 @@ class WebConfig:
     max_pin_failures: int
     lockout_s: float
     zelec_config: Path | None = None  # None : compteurs non installés
+    backup_status: Path | None = None  # None : sauvegarde non installée
 
 
 def load_web_config(path: Path) -> WebConfig:
@@ -52,6 +53,7 @@ def load_web_config(path: Path) -> WebConfig:
         max_pin_failures=int(raw["max_pin_failures"]),
         lockout_s=float(raw["lockout_s"]),
         zelec_config=Path(raw["zelec_config"]) if "zelec_config" in raw else None,
+        backup_status=Path(raw["backup_status"]) if "backup_status" in raw else None,
     )
 
 
@@ -61,6 +63,7 @@ class Server(ThreadingHTTPServer):
     def __init__(self, cfg: WebConfig, guard: PinGuard) -> None:
         self.controller_config = cfg.controller_config
         self.zelec_config = cfg.zelec_config
+        self.backup_status = cfg.backup_status
         self.guard = guard
         super().__init__((cfg.listen, cfg.port), Handler)
 
@@ -99,7 +102,7 @@ class Handler(BaseHTTPRequestHandler):
             values = {s: settings.current(cfg.text, s) for s in panel.settings}
             return self._html(pages.edit(panel, values, cfg.hash))
         now = datetime.now(timezone.utc)
-        snap = readings.read(cfg, now, _meters_config(self.server.zelec_config))
+        snap = readings.read(cfg, now, _meters_config(self.server.zelec_config), self.server.backup_status)
         self._html(pages.view(panel, cfg, snap, now, _read_manual(cfg, now)))
 
     def _post(self) -> None:

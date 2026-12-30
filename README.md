@@ -6,7 +6,8 @@ que ce soit moins cher que la nuit. En fin de nuit, il complète en heures
 creuses pour que l'eau soit chaude le matin.
 
 Le projet remplace le boîtier Monabee, dont le service s'arrête fin 2026. Tout
-reste à la maison : pas de cloud, pas d'abonnement.
+fonctionne à la maison, sans cloud ni abonnement. Seule une sauvegarde chiffrée
+des mesures est prévue à l'extérieur.
 
 ## Comment ça marche
 
@@ -55,6 +56,7 @@ réglages.
 | Comprendre ce que fait le chauffe-eau, lire ses décisions, réagir si l'eau est froide | [docs/chauffe-eau.md](docs/chauffe-eau.md) |
 | Utiliser l'interface web | [docs/interface-web.md](docs/interface-web.md) |
 | Installer ou mettre à jour le Raspberry Pi, configurer le Shelly | [docs/deploiement-pi.md](docs/deploiement-pi.md) |
+| Sauvegarder les données, ou les restaurer | [docs/sauvegarde.md](docs/sauvegarde.md) |
 | Connaître le contexte, les choix et leurs raisons, les tests de validation | [PLAN.md](PLAN.md) |
 | Savoir où en est le projet | [AGENT.md](AGENT.md), section Statut |
 | Brancher les compteurs électriques Zélec et installer leur lecture | [docs/branchement-zelec.md](docs/branchement-zelec.md) |
@@ -97,6 +99,7 @@ Le contrôleur n'utilise que la bibliothèque standard de Python.
 | `web/` | Interface web (programme séparé) |
 | `zelec.py` | Compteurs Zélec par impulsions, un relevé par minute (programme séparé, mesure seulement) |
 | `estimate.py` | Puissance du ballon et temps de chauffe effectif d'après les compteurs, prévisions de 6h (affichage seulement) |
+| `backup.py` | Sauvegarde quotidienne des bases, envoyée chiffrée par rclone (programme séparé) |
 
 ## Avertissement
 

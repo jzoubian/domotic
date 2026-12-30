@@ -9,3 +9,5 @@ config.toml
 *.sqlite
 *.pin
 web.toml
+backup.toml
+rclone.conf

@@ -36,6 +36,11 @@ Ensuite (v2), compteurs Zélec sur le Pi n°1, en mesure seulement :
 - [ ] Validation du compteur « consommation » (même guide, §8, test 5)
 - [ ] Décision d'appliquer ou non les prévisions (PLAN §7)
 
+Sauvegarde des données (PLAN §9) :
+
+- [x] Copie, rotation, chiffrement et restauration : testés sur le portable, avec un dossier local à la place du Drive
+- [ ] Accès Google Drive autorisé, installation sur le Pi n°1, restauration vérifiée ([docs/sauvegarde.md](docs/sauvegarde.md))
+
 Autres évolutions : PLAN §9.
 
 **Tenue du statut**

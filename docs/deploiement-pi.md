@@ -203,12 +203,7 @@ active. Chaque version appliquée est enregistrée dans la table `config` du jou
 `sudo install …` du §7. Le service le relit à chaque cycle, sans redémarrage. Il prévient dans
 le journal système 30 jours avant l'expiration.
 
-**Sauvegarder le journal** (depuis le portable) :
-
-```bash
-ssh domotic-pi 'sqlite3 -readonly /var/lib/domotic/journal.sqlite ".backup /tmp/journal.sqlite"'
-scp domotic-pi:/tmp/journal.sqlite ./journal-$(date +%F).sqlite
-```
+**Sauvegarder et restaurer les bases** : [sauvegarde.md](sauvegarde.md).
 
 ## 10. Passer en commande réelle
 

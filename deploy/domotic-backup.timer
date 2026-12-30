@@ -1,0 +1,11 @@
+[Unit]
+Description=Sauvegarde quotidienne des bases
+
+[Timer]
+# Heure locale : après la chauffe de nuit et l'estimation de 6h.
+OnCalendar=*-*-* 06:30:00
+# Pi arrêté à 6h30 : la sauvegarde se fait au redémarrage.
+Persistent=true
+
+[Install]
+WantedBy=timers.target

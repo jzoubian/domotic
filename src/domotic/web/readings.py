@@ -6,9 +6,10 @@ import sqlite3
 from contextlib import closing
 from dataclasses import dataclass
 from datetime import date, datetime, time, timedelta, timezone
+from pathlib import Path
 from zoneinfo import ZoneInfo
 
-from domotic import zelec
+from domotic import backup, zelec
 from domotic.config import Config
 from domotic.estimate import Balance, EstimateConfig, balance, house_load, read_only
 from domotic.journal import closed_periods, heated
@@ -119,6 +120,7 @@ class Snapshot:
     enphase_failure: Failure | None
     tempo_failure: Failure | None
     metering: Metering | None  # None : compteurs non configurés
+    backup: backup.Status | str | None  # str : état absent ou illisible ; None : sauvegarde non configurée
 
 
 def _dt(s: str | None) -> datetime | None:
@@ -213,7 +215,17 @@ def _metering(cfg: Config, meters: EstimateConfig, now: datetime, closed: list[t
     return Metering(_meter(load, midnight), _meter(solar, midnight), estimates, power, bool(measured), balances, error)
 
 
-def read(cfg: Config, now: datetime, meters: EstimateConfig | None = None) -> Snapshot:
+def _backup(path: Path | None) -> backup.Status | str | None:
+    if path is None:
+        return None
+    try:
+        return backup.read_status(path) or "aucune sauvegarde tentée"
+    except (OSError, ValueError, KeyError, TypeError) as exc:
+        return f"état illisible ({exc!r})"
+
+
+def read(cfg: Config, now: datetime, meters: EstimateConfig | None = None,
+         backup_status: Path | None = None) -> Snapshot:
     midnight = day_start(now, cfg.heater.timezone).isoformat()
     last_day = (now - timedelta(days=1)).isoformat()
     with closing(read_only(cfg.journal_path)) as db:
@@ -253,4 +265,5 @@ def read(cfg: Config, now: datetime, meters: EstimateConfig | None = None) -> Sn
             metering=_metering(cfg, meters, now, closed_periods(
                 db, day_start(now, cfg.heater.timezone) - meters.house_window, now, cfg.period_s, dry_run=False,
             )) if meters else None,
+            backup=_backup(backup_status),
         )

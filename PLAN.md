@@ -218,6 +218,12 @@ Les tests portent sur la logique de décision, en lui fournissant des séries de
 6. **Recharge de la voiture** : borne pilotable en local (OCPP).
 7. *(Optionnel)* Passer à Home Assistant si un serveur adapté devient abordable.
 8. *(Optionnel)* Rétro-ingénierie du BeeNet et du Smartbee.
+9. **Sauvegarde des données** (décision du 2026-12-30) : chaque jour, copie des trois bases sur Google Drive, voir [docs/sauvegarde.md](docs/sauvegarde.md). Choix :
+   - **aucune purge sur le Pi** : environ 250 Mo par an, pour 52 Go libres ; les relevés à la minute serviront à valider les prévisions et à comparer les saisons ;
+   - **Google Drive** : hors de la maison, donc à l'abri d'une panne de carte SD, d'un vol ou d'un incendie ; aucune commande n'en dépend ;
+   - **chiffrement avant l'envoi** : la consommation à la minute montre quand la maison est vide ;
+   - **sept jours et douze mois**, plutôt qu'une seule copie : une base abîmée ou repartie de zéro n'écrase pas les bonnes ;
+   - **programme et utilisateur séparés** : ni le contrôleur ni l'interface web n'ont accès au Drive.
 
 ## 10. Questions ouvertes
 
