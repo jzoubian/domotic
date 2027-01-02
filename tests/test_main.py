@@ -7,7 +7,7 @@ from pathlib import Path
 
 import pytest
 
-from domotic import config, enphase, main, manual, ntp, tempo
+from domotic import config, enphase, estimate, main, manual, ntp, tempo
 from domotic.journal import Journal
 
 EXAMPLE = Path(__file__).parent.parent / "config" / "config.example.toml"
@@ -167,7 +167,7 @@ def test_expired_command_returns_to_automatic(config_file, monkeypatch):
 def always_offpeak(cfg, monkeypatch):
     monkeypatch.setattr(ntp, "query_offset_s", lambda *_: 0.0)
     monkeypatch.setattr(type(cfg.heater), "is_offpeak", lambda *_: True)
-    monkeypatch.setattr(type(cfg.heater), "night_start", lambda self, now, heated: now)
+    monkeypatch.setattr(type(cfg.heater), "night_start", lambda self, now, heated, target: now)
 
 
 def test_heating_time_counts_only_real_contact_time(tmp_path):
@@ -223,3 +223,36 @@ def test_margin_shorter_than_the_watchdog_is_refused(config_file):
     config_file.write_text(config_file.read_text().replace("offpeak_margin_min = 10", "offpeak_margin_min = 4"))
     with pytest.raises(ValueError, match="offpeak_margin_min"):
         config.load(config_file)
+
+
+def test_night_starts_at_the_adjusted_time_and_falls_back_to_the_setting(config_file, monkeypatch):
+    monkeypatch.setattr(ntp, "query_offset_s", lambda *_: 0.0)
+    monkeypatch.setattr(main, "_actuate", lambda *_: None)
+    night = datetime(2027, 1, 3, 1, 30, tzinfo=timezone.utc)  # 2h30 locale : 180 min demandent 2h50, 220 min 2h10
+
+    class Clock(datetime):
+        @classmethod
+        def now(cls, tz=None):
+            return night
+
+    monkeypatch.setattr(main, "datetime", Clock)
+    cfg = config.load(config_file)
+
+    def heats(target=None, setting=180):
+        cfg.estimate_store.unlink(missing_ok=True)
+        if target is not None:
+            db = sqlite3.connect(cfg.estimate_store)
+            db.executescript(estimate._SCHEMA)
+            db.execute("INSERT INTO heating_target VALUES ('2027-01-02', ?, ?, '', '', '', '')", (target, setting))
+            db.commit()
+            db.close()
+        main.run(cfg, once=True)
+        return query(config_file, "SELECT on_wanted FROM tick ORDER BY rowid DESC LIMIT 1") == [(1,)]
+
+    assert heats(220)
+    assert not heats(175)
+    assert not heats()  # pas de base : réglage, 180 min
+    assert not heats(220, setting=240)  # réglage modifié depuis 6h
+    assert not heats("illisible")
+    cfg.estimate_store.write_text("pas une base SQLite, mais assez longue pour que son en-tête soit lu" * 20)
+    main.run(cfg, once=True)  # ne s'arrête pas

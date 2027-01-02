@@ -319,7 +319,8 @@ def store_estimate(path, now, **changes):
     measured = estimate.HeatingDay(today - timedelta(days=1), timedelta(minutes=95), timedelta(minutes=30),
                                    heater_power_w=2650, house_load_w=210, **changes)
     zelec.open_store(cfg.zelec_store).close()
-    estimate._save(cfg, ctrl, now, [measured], estimate.predict(today, [measured], [2650], cfg))
+    estimate._save(cfg, ctrl, now, [measured], estimate.predict(today, [measured], [2650], cfg),
+                   estimate.NextTarget(today, timedelta(minutes=175), ctrl.heater.heating_target, "réduit : essai"))
 
 
 def test_forecast_is_shown_next_to_the_settings_in_force(site):
@@ -331,6 +332,7 @@ def test_forecast_is_shown_next_to_the_settings_in_force(site):
     page = fetch(f"{url}/chauffe-eau")[1]
     assert "1\u202f207\u00a0W" in page and "2\u202f650\u00a0W (réglage 3\u202f000\u00a0W)" in page
     assert "2 h 05" in page and "au moins" not in page
+    assert "sur 2 h 55" in page and "réduit : essai" in page  # temps visé, celui du contrôleur
     store_estimate(path, now, full=False)
     assert "au moins 2 h 05" in fetch(f"{url}/chauffe-eau")[1]
 

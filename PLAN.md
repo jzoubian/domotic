@@ -134,14 +134,14 @@ Dans l'ordre de priorité :
 | Heure non vérifiée | Serveur NTP muet depuis 30 min, ou horloge décalée : on suppose les heures pleines, et la plage solaire n'est plus vérifiable | Shelly ouvert |
 | Heures creuses | Il manque du temps de chauffe, et il reste juste de quoi l'atteindre avant 5h50 (22h–6h moins une marge de 10 min de chaque côté), quelle que soit la couleur | Shelly fermé |
 | Jour rouge | Heures pleines d'un jour rouge, ou de couleur inconnue entre novembre et mars | Shelly ouvert |
-| Temps de chauffe atteint | Le cumul depuis 6h atteint `heating_target_min` | Shelly ouvert, même en plein soleil |
+| Temps de chauffe atteint | Le cumul depuis 6h atteint le temps visé | Shelly ouvert, même en plein soleil |
 | Marche solaire | Excédent moyen sur 15 min ≥ minimum + hystérésis, entre 9h et 17h, et `tempo ≠ rouge` | Shelly fermé |
 | Arrêt solaire | Excédent moyen < minimum (après 15 min de marche au moins), ou après 17h | Shelly ouvert |
 | Excédent inconnu | Compteurs muets depuis 5 min, relevés incomplets, ou consommation nulle | Shelly ouvert |
 | Anti-battement | Au moins 15 min entre deux changements, en marche comme à l'arrêt (`change_interval_min`). Les arrêts de sûreté (défaut, excédent inconnu, jour rouge, 17h) et l'arrêt au temps de chauffe atteint restent immédiats | — |
 | Défaut | Couleur Tempo indisponible | Shelly ouvert |
 
-**Temps de chauffe (décision du 2026-12-20).** On veut 3 h de chauffe par jour (`heating_target_min`, modifiable dans l'interface), soleil compris. Le cumul repart de zéro à 6h. La nuit complète ce qui manque, le plus tard possible : sans soleil, de 2h50 à 5h50 ; après 2 h de soleil, de 4h50 à 5h50. Durée atteinte : plus de chauffe automatique avant 6h, ni la nuit ni au soleil.
+**Temps de chauffe (décision du 2026-12-20).** On vise un temps de chauffe par jour, soleil compris : 3 h au départ (`heating_target_min`, modifiable dans l'interface), ajusté chaque jour (voir plus bas). Le cumul repart de zéro à 6h. La nuit complète ce qui manque, le plus tard possible : sans soleil, de 2h50 à 5h50 ; après 2 h de soleil, de 4h50 à 5h50. Durée atteinte : plus de chauffe automatique avant 6h, ni la nuit ni au soleil.
 
 - **Arrêt solaire à la durée atteinte (décision du 2026-12-30).** La chauffe solaire continuait au-delà des 3 h. Elle s'arrête maintenant, pour laisser le surplus à la vente et, plus tard, à d'autres usages. Seule la marche forcée va au-delà.
 - Le cumul est le temps passé **Shelly fermé**, relu dans le journal à chaque cycle : il survit à un redémarrage. Il ne dit pas si le thermostat du ballon a coupé, et ignore une chauffe lancée par le sélecteur ou par l'interface du Shelly.
@@ -170,7 +170,7 @@ Prix en centimes d'euro par kWh : achat TTC relevé le 2026-12-20, rachat à 10,
 - **Compteurs muets.** Plus de chauffe solaire, mais la nuit complète normalement. Pas de repli sur un seuil de production : il supposerait de nouveau la consommation de la maison.
 - **Conséquence.** Peu de chauffe solaire en hiver. Rejouée sur les relevés du 30/12 au 02/01, la règle n'aurait jamais chauffé au soleil (excédent maximal : 646 W).
 
-**Estimation par les compteurs Zélec (décision du 2026-12-30).** Le contrôleur n'utilise que la puissance du ballon. Le compteur de consommation voit la maison entière ; le journal dit quand le Shelly était fermé.
+**Estimation par les compteurs Zélec (décision du 2026-12-30).** Le contrôleur en utilise la puissance du ballon et le temps visé. Le compteur de consommation voit la maison entière ; le journal dit quand le Shelly était fermé.
 
 | Grandeur | Méthode |
 |---|---|
@@ -190,7 +190,21 @@ Chaque jour à 6h, le temps de chauffe prévu est la moyenne des 5 dernières me
 - **Limite.** Une charge de voiture qui s'arrête moins de 3h15 après la fermeture du Shelly rend la coupure ambiguë.
 - **La forme de la courbe ne prédit pas la durée.** La résistance tire une puissance constante, que l'eau soit froide ou presque chaude. Le pic et la décroissance observés viennent d'autres appareils : ils existent aussi Shelly ouvert.
 
-**Le temps de chauffe prévu n'est qu'affiché (décision du 2027-01-02).** Le temps de chauffe par jour reste un réglage fixe, `heating_target_min`. La prévision est peu sûre à ce stade : les gros appareils brouillent la mesure, et une chauffe écourtée fausserait la mesure suivante vers le bas. Une version qui l'appliquait a été écrite puis retirée le jour même, sans avoir été installée. Si le Shelly s'ouvre avant la coupure, la mesure est un minimum et la prévision est affichée « au moins ».
+**Temps de chauffe visé, ajusté chaque jour (décision du 2027-01-02).** À 6h, `domotic-estimate` regarde si le ballon chauffait encore à la dernière ouverture du Shelly, et change le temps visé d'un pas (`heating_step_min`, 5 min) :
+
+| À la dernière ouverture du Shelly | Conclusion | Temps visé |
+|---|---|---|
+| Consommation juste avant trop faible pour contenir le ballon (< 75 % de sa puissance), ou forte mais inchangée par l'ouverture (voiture en charge) | Thermostat coupé | − 5 min |
+| Baisse de la taille du ballon | Pas coupé | + 5 min |
+| Autre cas, ou relevés absents | Indéterminé | inchangé |
+
+- Inchangé aussi si la journée ne prouve rien : aucune chauffe, chauffe écourtée sans coupure (arrêt forcé, panne), ou coupure après une chauffe plus longue que prévu (marche forcée).
+- **Pourquoi pas la moyenne des mesures.** Une chauffe écourtée la fausserait vers le bas. Ici, elle fait remonter le temps visé. Et l'instant de l'ouverture est connu : la réponse reste nette quand la journée n'est pas mesurable (nuit du 01/01).
+- **Conséquence acceptée.** Le temps visé oscille autour du besoin : le thermostat n'est pas atteint environ un jour sur deux. L'eau reste assez chaude, et c'est plus économique. Une montée plus rapide (+30 min) a été écartée pour cette raison. Après une hausse durable du besoin, le rattrapage prend des jours : relever le réglage, ou forcer la chauffe.
+- **Bornes.** `heating_floor_min` (60 min) et la durée des heures creuses, marges retirées (460 min).
+- **Repli.** Sans valeur du jour (estimation en panne, base illisible), le contrôleur applique `heating_target_min`. Modifier ce réglage fait repartir l'ajustement de la nouvelle valeur.
+
+**Le temps de chauffe prévu n'est qu'affiché (décision du 2027-01-02).** La prévision est peu sûre à ce stade : les gros appareils brouillent la mesure, et une chauffe écourtée fausserait la mesure suivante vers le bas. Une version qui l'appliquait a été écrite puis retirée le jour même, sans avoir été installée. Si le Shelly s'ouvre avant la coupure, la mesure est un minimum et la prévision est affichée « au moins ».
 
 ### Tests du logiciel
 
@@ -201,6 +215,7 @@ Les tests portent sur la logique de décision, en lui fournissant des séries de
 - le temps de chauffe cumulé, son complément en fin de nuit, l'arrêt solaire une fois atteint, les heures creuses et leurs marges, l'heure non vérifiée, les commandes manuelles ;
 - l'équilibre entre coût de jour et coût de nuit à l'excédent minimal, vente comprise ;
 - l'excédent mesuré avant, pendant et après la chauffe, et le refus d'une mesure douteuse ;
+- l'ajustement quotidien du temps visé : coupure reconnue à l'ouverture du Shelly, journées sans preuve, bornes, et stabilité autour du besoin d'un ballon simulé ;
 - le passage en défaut quand une mesure ou la couleur Tempo manque ;
 - le comportement autour de 17h et des changements d'heure.
 

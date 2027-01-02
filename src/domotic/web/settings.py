@@ -89,9 +89,9 @@ ENLIGHTEN: tuple[Setting, ...] = (
                "Les remontées arrivent environ toutes les 15 min."),
 )
 HEATER: tuple[Setting, ...] = (
-    IntSetting("water_heater", "heating_target_min", "Temps de chauffe voulu par jour", "min", 30, 450,
-               "180 min = 3 h. La chauffe solaire s'arrête une fois ce temps atteint. "
-               "Ce que le soleil n'a pas fourni est chauffé en heures creuses, en fin de nuit."),
+    IntSetting("water_heater", "heating_target_min", "Temps de chauffe par jour, au départ", "min", 30, 450,
+               "180 min = 3 h. Appliqué dès maintenant, puis ajusté chaque jour à 6h selon que le thermostat a coupé ou non. "
+               "La chauffe solaire s'arrête au temps visé ; les heures creuses complètent en fin de nuit."),
 )
 TEMPO: tuple[Setting, ...] = (
     IntSetting("tempo", "retry_s", "Délai entre deux essais", "s", 60, 86400,

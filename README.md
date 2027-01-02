@@ -25,10 +25,12 @@ Toutes les minutes, le Pi **mesure** l'excédent solaire, la couleur Tempo et l'
 un journal.
 
 - **Le jour** : chauffe si l'excédent solaire (production moins consommation de la
-  maison) dépasse un seuil calculé d'après les prix d'achat et de rachat, et s'arrête au bout de 3 h. Jamais en heures pleines un
+  maison) dépasse un seuil calculé d'après les prix d'achat et de rachat, et s'arrête
+  une fois atteint le temps de chauffe visé. Jamais en heures pleines un
   jour rouge.
-- **La nuit** : chauffe juste ce qui manque pour atteindre 3 h par jour, le plus
-  tard possible.
+- **La nuit** : chauffe juste ce qui manque pour atteindre le temps visé, le plus
+  tard possible. Ce temps part de 3 h et s'ajuste de 5 min par jour, selon que le
+  thermostat du ballon a coupé ou non.
 - **En cas de doute** (mesure absente, heure incertaine, Pi arrêté), le relais
   s'ouvre et le ballon ne chauffe pas. Une **marche forcée** dans l'interface web
   sert de secours.
@@ -99,7 +101,8 @@ Le contrôleur n'utilise que la bibliothèque standard de Python.
 | `config.py` | Chargement de la configuration TOML |
 | `web/` | Interface web (programme séparé) |
 | `zelec.py` | Compteurs Zélec par impulsions, un relevé par minute (programme séparé, lu par le contrôleur) |
-| `estimate.py` | Puissance du ballon et temps de chauffe effectif d'après les compteurs, prévisions de 6h (le contrôleur n'en lit que la puissance du ballon) |
+| `estimate.py` | Puissance du ballon, temps de chauffe effectif et ajustement du temps visé d'après les compteurs, chaque jour à 6h |
+| `target.py` | Temps de chauffe visé du jour, lu par le contrôleur ; le réglage à défaut |
 | `backup.py` | Sauvegarde quotidienne des bases, envoyée chiffrée par rclone (programme séparé) |
 
 ## Avertissement

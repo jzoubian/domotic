@@ -9,7 +9,7 @@ from datetime import date, datetime, time, timedelta, timezone
 from pathlib import Path
 from zoneinfo import ZoneInfo
 
-from domotic import backup, zelec
+from domotic import backup, target, zelec
 from domotic.config import Config
 from domotic.estimate import EstimateConfig, read_only
 from domotic.journal import heated
@@ -80,6 +80,7 @@ class DayEstimate:
     predicted_power_w: float | None = None  # ballon, médiane des marches montantes
     heating_min: float | None = None  # temps de chauffe prévu
     at_least: bool = False
+    target_min: float | None = None  # temps de chauffe visé
     solar_min: float | None = None  # chauffe effective mesurée
     night_min: float | None = None
     full: bool = False  # le thermostat a coupé
@@ -111,6 +112,7 @@ class Snapshot:
 
     tick: Tick | None
     heated: timedelta  # depuis le début de la journée de chauffe
+    target: target.Target  # temps de chauffe visé, lu comme le contrôleur
     surplus: list[tuple[datetime, Surplus, float]]  # aujourd'hui, avec l'excédent minimal appliqué par le contrôleur
     pv_today: list[tuple[datetime, float]]  # une valeur par remontée, pas par cycle
     inverters: list[Inverter]
@@ -190,6 +192,10 @@ def _estimates(db: sqlite3.Connection, since: date, heater: Params) -> list[DayE
         found.setdefault(date.fromisoformat(day), {}).update(
             solar_min=solar, night_min=night, full=bool(full), thermostat=_dt(thermostat),
             heater_power_w=power, house_load_w=house, note=note)
+    # Table absente jusqu'à la première estimation de cette version.
+    if db.execute("SELECT 1 FROM sqlite_master WHERE name = 'heating_target'").fetchone():
+        for day, target_min in db.execute("SELECT day, target_min FROM heating_target WHERE day >= ?", (since.isoformat(),)):
+            found.setdefault(date.fromisoformat(day), {})["target_min"] = target_min
     return [DayEstimate(day, **values) for day, values in sorted(found.items())]
 
 
@@ -236,6 +242,7 @@ def read(cfg: Config, now: datetime, meters: EstimateConfig | None = None,
         return Snapshot(
             tick=Tick(_dt(row[0]), row[1], _dt(row[2]), row[3], bool(row[4]), row[5], bool(row[6]), row[7]) if row else None,
             heated=heated(db, cfg.heater.heating_day(now)[0], now, cfg.period_s, cfg.dry_run),
+            target=target.read(cfg, now),
             surplus=[
                 (_dt(ts), Surplus(production, house, power, _dt(ts)), required)
                 for ts, production, house, power, required in db.execute(

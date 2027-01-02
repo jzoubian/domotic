@@ -22,7 +22,11 @@ de nuit : elle n'exige pas que la coupure du thermostat soit identifiée. Le
 contrôleur la lit (`surplus.py`). Le temps de chauffe prévu, moyenne des
 dernières mesures valides, n'est qu'affiché.
 
-`measure_day` et `predict` sont pures ; `run` lit et écrit les bases.
+Le temps de chauffe visé, lui, est appliqué (`target.py`). Il s'ajuste d'un pas par
+jour selon une seule question : le ballon chauffait-il encore quand le Shelly s'est
+ouvert ? L'instant étant connu, la réponse est plus sûre que l'heure de la coupure.
+
+`measure_day`, `predict`, `thermostat_cut` et `next_target` sont pures ; `run` lit et écrit les bases.
 """
 
 from __future__ import annotations
@@ -50,6 +54,8 @@ _SIDE = 4  # relevés de chaque côté d'une marche ; leur médiane ignore une p
 _STEP_TOLERANCE = 0.15  # écart relatif entre une marche et la puissance du ballon
 _EDGE_SHARE = 0.6  # à l'ouverture, marche minimale prouvant que le ballon chauffait encore
 _APPLIANCE_SHARE = 0.7  # un appareil peut s'arrêter un peu plus haut qu'il n'a démarré
+_NO_STEP_SHARE = 0.25  # à l'ouverture, marche trop petite pour être l'arrêt du ballon
+_TARGET_TOLERANCE = timedelta(minutes=5)  # écart entre temps visé et temps Shelly fermé (cycles, redémarrage)
 _SAME_RUN = timedelta(minutes=5)  # redémarrage du contrôleur : une seule chauffe
 # Part de la puissance du ballon sous laquelle un relevé exclut qu'il chauffe. La
 # marge couvre l'incertitude sur cette puissance et l'arrondi à l'impulsion (60 W sur 1 min).
@@ -115,6 +121,16 @@ class Prediction:
     heater_power_w: float | None
     heating: timedelta | None
     at_least: bool  # au moins une journée moyennée sans coupure du thermostat
+
+
+@dataclass(frozen=True)
+class NextTarget:
+    """Temps de chauffe visé pour la journée qui commence."""
+
+    day: date
+    heating: timedelta
+    setting: timedelta  # `heating_target` en vigueur : s'il change, l'ajustement repart de lui
+    reason: str
 
 
 def _level(samples: list[Sample]) -> float | None:
@@ -250,6 +266,51 @@ def predict(day: date, measured: list[HeatingDay], steps: list[float], cfg: Esti
     )
 
 
+def thermostat_cut(load: list[Sample], closed: list[Period], power_w: float) -> bool | None:
+    """Le thermostat avait-il coupé à la dernière ouverture du Shelly ? None : impossible à dire."""
+    runs = _runs(closed)
+    if not runs:
+        return None
+    start, end = runs[-1][0][0], runs[-1][-1][1]
+    last = [s for s in load if start <= s.start and end - 2 * _SIDE * timedelta(minutes=1) <= s.start and s.end <= end]
+    before = _level(last[-_SIDE:])
+    if not before:  # relevés absents, ou compteur muet : une maison ne descend jamais à 0 W
+        return None
+    if before < HEATING_SHARE * power_w:
+        return True  # trop peu pour contenir le ballon
+    step = _step(load, end, end)
+    if step is None:
+        return None
+    if -step >= _EDGE_SHARE * power_w:
+        return False  # le ballon s'est arrêté avec le Shelly
+    # Consommation forte mais inchangée par l'ouverture : elle vient d'un autre appareil (voiture).
+    return True if abs(step) <= _NO_STEP_SHARE * power_w else None
+
+
+def next_target(day: date, previous: NextTarget | None, cut: bool | None, closed: timedelta, heater: Params) -> NextTarget:
+    """`cut` et `closed` : coupure du thermostat et temps Shelly fermé de la veille."""
+    setting, step = heater.heating_target, heater.heating_step
+    if previous is None or previous.setting != setting:
+        return NextTarget(day, setting, setting, "réglage de départ")
+    if not step:
+        return NextTarget(day, setting, setting, "réglage fixe")
+
+    def move(by: timedelta, reason: str) -> NextTarget:
+        return NextTarget(day, heater.bounded_target(previous.heating + by), setting, reason)
+
+    if not closed:
+        return move(timedelta(), "inchangé : aucune chauffe la veille")
+    if cut is None:
+        return move(timedelta(), "inchangé : coupure du thermostat indéterminée la veille")
+    if cut:
+        if closed > previous.heating + _TARGET_TOLERANCE:  # marche forcée : la coupure a pu venir après le temps visé
+            return move(timedelta(), "inchangé : chauffe plus longue que prévu la veille")
+        return move(-step, "réduit : le thermostat avait coupé la veille")
+    if closed < previous.heating - _TARGET_TOLERANCE:  # arrêt forcé, panne
+        return move(timedelta(), "inchangé : chauffe écourtée la veille")
+    return move(step, "augmenté : le thermostat n'avait pas coupé la veille")
+
+
 # --- Bases de données -------------------------------------------------------
 
 _SCHEMA = """
@@ -278,6 +339,15 @@ CREATE TABLE IF NOT EXISTS prediction (
     required_surplus_white_w REAL,
     heating_min REAL,
     at_least INTEGER NOT NULL,
+    computed_utc TEXT NOT NULL,
+    config_hash TEXT NOT NULL REFERENCES config(hash),
+    controller_config_hash TEXT NOT NULL
+);
+CREATE TABLE IF NOT EXISTS heating_target (
+    day TEXT PRIMARY KEY,
+    target_min REAL NOT NULL,
+    setting_min REAL NOT NULL,
+    reason TEXT NOT NULL,
     computed_utc TEXT NOT NULL,
     config_hash TEXT NOT NULL REFERENCES config(hash),
     controller_config_hash TEXT NOT NULL
@@ -313,11 +383,28 @@ def run(cfg: EstimateConfig, now: datetime) -> Prediction:
     power_w = statistics.median(steps) if steps else heater.heater_power_w
     measured = [measure_day(day, load, closed, heater, cfg, power_w) for day, load, closed in days]
     prediction = predict(today_start.astimezone(heater.timezone).date(), measured, steps, cfg)
-    _save(cfg, ctrl, now, measured, prediction)
+    yesterday = prediction.day - timedelta(days=1)
+    load, closed = next(((load, closed) for day, load, closed in days if day == yesterday), ([], []))
+    target = next_target(prediction.day, _previous_target(cfg.store, prediction.day), thermostat_cut(load, closed, power_w),
+                         sum((end - start for start, end in closed), timedelta()), heater)
+    log.info("temps de chauffe visé : %.0f min — %s", _minutes(target.heating), target.reason)
+    _save(cfg, ctrl, now, measured, prediction, target)
     return prediction
 
 
-def _save(cfg: EstimateConfig, ctrl: config.Config, now: datetime, measured: list[HeatingDay], p: Prediction) -> None:
+def _previous_target(store: Path, day: date) -> NextTarget | None:
+    """Dernier temps visé avant `day` : relancer l'estimation le même jour n'ajoute pas un pas."""
+    if not store.exists():
+        return None
+    with closing(sqlite3.connect(store)) as db:
+        db.executescript(_SCHEMA)  # base d'une version sans cette table
+        row = db.execute("SELECT day, target_min, setting_min, reason FROM heating_target WHERE day < ?"
+                         " ORDER BY day DESC LIMIT 1", (day.isoformat(),)).fetchone()
+    return row and NextTarget(date.fromisoformat(row[0]), timedelta(minutes=row[1]), timedelta(minutes=row[2]), row[3])
+
+
+def _save(cfg: EstimateConfig, ctrl: config.Config, now: datetime, measured: list[HeatingDay], p: Prediction,
+          target: NextTarget) -> None:
     cfg.store.parent.mkdir(parents=True, exist_ok=True)
     stamp = (now.isoformat(), cfg.hash, ctrl.hash)
     required = [None if p.heater_power_w is None else ctrl.heater.required_surplus_w(tempo, p.heater_power_w)
@@ -336,6 +423,10 @@ def _save(cfg: EstimateConfig, ctrl: config.Config, now: datetime, measured: lis
             db.execute(
                 "INSERT OR REPLACE INTO prediction VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)",
                 (p.day.isoformat(), p.heater_power_w, *required, _minutes(p.heating), int(p.at_least), *stamp),
+            )
+            db.execute(
+                "INSERT OR REPLACE INTO heating_target VALUES (?, ?, ?, ?, ?, ?, ?)",
+                (target.day.isoformat(), _minutes(target.heating), _minutes(target.setting), target.reason, *stamp),
             )
 
 

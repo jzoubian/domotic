@@ -109,7 +109,7 @@ def day(cfg, house_w, production_w, hours=4, heater_w=3000):
             measured = read(cfg, journal.db, now)
         except SurplusError:
             measured = None
-        on = ctrl.step(now, measured, Tempo.BLUE, clock_ok=True, heated=timedelta(0)).on
+        on = ctrl.step(now, measured, Tempo.BLUE, clock_ok=True, heated=timedelta(0), target=cfg.heater.heating_target).on
         journal.tick(ts=now, pv=None, tempo=Tempo.BLUE, on_wanted=on, reason="", dry_run=False, error=None)
         states.append(on)
     meters.close()

@@ -37,7 +37,9 @@ Ensuite (v2), compteurs Zélec sur le Pi n°1 :
 - [x] Chauffe solaire déclenchée sur l'excédent mesuré, vente du surplus comptée (PLAN §7) : testée sur le portable
 - [x] Les mêmes, installées sur le Pi n°1 le 2027-01-02 ([docs/deploiement-pi.md](docs/deploiement-pi.md), §9)
 - [ ] Première chauffe solaire sur l'excédent observée en réel
-- [x] Temps de chauffe prévu : affiché seulement, la durée reste fixe (décision du 2027-01-02, PLAN §7)
+- [x] Temps de chauffe prévu : affiché seulement (décision du 2027-01-02, PLAN §7)
+- [x] Temps de chauffe visé, ajusté de ± 5 min par jour selon la coupure du thermostat (PLAN §7) : testé sur le portable
+- [ ] Le même, installé sur le Pi n°1 ([docs/deploiement-pi.md](docs/deploiement-pi.md), §9)
 - [x] Coupure du thermostat repérée par les marches du ballon (PLAN §7) : testée sur le portable
 - [x] La même, installée sur le Pi n°1 le 2027-01-02 ([docs/deploiement-pi.md](docs/deploiement-pi.md), §9)
 - [x] Puissance du ballon : médiane de toutes les marches montantes (PLAN §7) : testée sur le portable
@@ -76,8 +78,8 @@ Autres évolutions : PLAN §9.
 ## Code
 
 - La décision (`water_heater.py`) et le comptage (`PulseMeter`) restent purs :
-  ni entrée-sortie, ni lecture de l'horloge. De même `measure_day` et `predict`
-  (`estimate.py`), et `measure` (`surplus.py`). Durées calculées en UTC.
+  ni entrée-sortie, ni lecture de l'horloge. De même `measure_day`, `predict`,
+  `thermostat_cut` et `next_target` (`estimate.py`), et `measure` (`surplus.py`). Durées calculées en UTC.
 - Le contrôleur n'utilise que la bibliothèque standard. Toute dépendance
   ajoutée est justifiée et fixée à une version exacte.
 - Les paramètres vont dans le TOML, pas dans le code. Un nouveau paramètre est

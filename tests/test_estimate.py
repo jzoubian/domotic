@@ -2,6 +2,7 @@
 
 import random
 import sqlite3
+from dataclasses import replace
 from datetime import date, datetime, timedelta, timezone
 from pathlib import Path
 from zoneinfo import ZoneInfo
@@ -9,7 +10,7 @@ from zoneinfo import ZoneInfo
 import pytest
 
 from domotic import config, estimate, zelec
-from domotic.estimate import HeatingDay, predict
+from domotic.estimate import HeatingDay, NextTarget, next_target, predict, thermostat_cut
 from domotic.journal import Journal
 from domotic.zelec import Sample
 
@@ -215,5 +216,85 @@ def test_daily_run_reads_the_journal_and_stores_the_prediction_without_touching_
     assert (d, full) == ("2026-12-26", 1) and night == pytest.approx(120, abs=2)
     [(blue, white)] = stored.execute("SELECT required_surplus_blue_w, required_surplus_white_w FROM prediction").fetchall()
     assert 1100 < white < blue < 1260  # ballon de 2,7 kW mesuré à 60 W près, rachat à 10 cts
+    # Premier jour : réglage de départ. Relancé le même jour, l'ajustement ne fait qu'un pas.
+    assert stored.execute("SELECT day, target_min FROM heating_target").fetchall() == [("2026-12-27", 180)]
+    stored.execute("INSERT INTO heating_target VALUES ('2026-12-26', 180, 180, '', '', '', '')")
+    stored.commit()
+    for _ in range(2):
+        estimate.run(cfg, at(6, 0, 27))
+    assert stored.execute("SELECT target_min FROM heating_target WHERE day = '2026-12-27'").fetchall() == [(175,)]
     stored.close()
     assert before == (ctrl.path.read_text(), ctrl.journal_path.read_bytes())
+
+
+NIGHT = (at(2, 50, 27), at(5, 50, 27))
+
+
+@pytest.mark.parametrize("heating_end, house, expected", [
+    (at(4, 30, 27), lambda ts: 250, True),
+    (NIGHT[1], lambda ts: 250, False),
+    # Voiture en charge (2,3 kW) avant, pendant et après : l'ouverture du Shelly ne change rien, ou retire le ballon.
+    (at(4, 30, 27), lambda ts: 3200, True),
+    (NIGHT[1], lambda ts: 3200, False),
+    # Nuit du 01/01/2027 : début brouillé, journée non mesurée, mais la fin est nette.
+    (at(4, 30, 27), lambda ts: 2750 if ts < NIGHT[0] else 450, True),
+    # Un appareil de 1,2 kW s'arrête en même temps que le Shelly s'ouvre : on ne tranche pas.
+    (at(4, 30, 27), lambda ts: 2400 if ts < NIGHT[1] else 1200, None),
+])
+def test_opening_of_the_shelly_tells_whether_the_thermostat_had_cut(heating_end, house, expected):
+    load = consumption([(NIGHT[0], heating_end)], house_w=house, end=at(7, day=27))
+    assert thermostat_cut(load, [NIGHT], 2700) is expected
+
+
+def test_only_the_last_opening_of_the_day_counts():
+    # Chauffe solaire interrompue par un nuage, ballon encore froid ; la nuit l'amène au thermostat.
+    sun = (at(11), at(12))
+    load = consumption([sun, (NIGHT[0], at(4, 30, 27))], end=at(7, day=27))
+    assert thermostat_cut(load, [sun], 2700) is False
+    assert thermostat_cut(load, [sun, NIGHT], 2700) is True
+
+
+def test_silent_or_missing_meter_does_not_look_like_a_cut():
+    silent = [Sample(s.start, 60, 0) for s in consumption([], end=at(7, day=27))]
+    assert thermostat_cut(silent, [NIGHT], 2700) is None
+    assert thermostat_cut([], [NIGHT], 2700) is None
+    assert thermostat_cut(consumption([]), [], 2700) is None
+
+
+def target_after(cut, closed_min, previous_min=180, heater=HEATER):
+    previous = NextTarget(DAY, timedelta(minutes=previous_min), timedelta(minutes=180), "")
+    return minutes(next_target(date(2026, 12, 27), previous, cut, timedelta(minutes=closed_min), heater).heating)
+
+
+def test_target_moves_only_when_the_day_proves_something():
+    assert target_after(True, 180) == 175
+    assert target_after(False, 180) == 185
+    assert target_after(None, 180) == 180
+    assert target_after(False, 90) == 180  # arrêt forcé ou panne : la chauffe n'a pas eu son temps
+    assert target_after(True, 90) == 175  # coupé encore plus tôt
+    assert target_after(True, 300) == 180  # marche forcée : la coupure a pu venir après 180 min
+    assert target_after(None, 0) == 180
+
+
+def test_target_stays_between_the_floor_and_the_night():
+    assert target_after(True, 60, previous_min=60) == 60
+    assert target_after(False, 460, previous_min=460) == 460  # 22h10 - 5h50
+
+
+def test_changed_setting_restarts_the_adjustment():
+    heater = replace(HEATER, heating_target=timedelta(minutes=240))
+    assert target_after(True, 180, heater=heater) == 240
+    assert target_after(True, 180, heater=replace(HEATER, heating_step=timedelta())) == 180
+
+
+@pytest.mark.parametrize("need_min, start_min", [(120, 180), (240, 180)])
+def test_target_settles_around_the_need_of_the_tank(need_min, start_min):
+    """Ballon simulé : la chaleur qui manque un jour s'ajoute au besoin du lendemain."""
+    target = NextTarget(DAY, timedelta(minutes=start_min), HEATER.heating_target, "")
+    missing, history = 0.0, []
+    for i in range(1, 91):
+        heated = minutes(target.heating)
+        missing = min(300, max(0.0, missing + need_min - heated))  # 300 min : ballon entièrement froid
+        target = next_target(DAY + timedelta(days=i), target, missing == 0, target.heating, HEATER)
+        history.append((heated, missing))
+    assert all(abs(h - need_min) <= 10 and m <= 10 for h, m in history[-14:])

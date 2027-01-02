@@ -15,7 +15,7 @@ from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
 from domotic import config as config_mod
-from domotic import enphase, manual, shelly, surplus
+from domotic import enphase, manual, shelly, surplus, target
 from domotic.journal import Journal
 from domotic.manual import Manual
 from domotic.ntp import ClockSource
@@ -124,6 +124,7 @@ def run(cfg: config_mod.Config, once: bool = False) -> config_mod.Config | None:
             log.warning("Shelly injoignable au démarrage : %s", exc)
 
     last_on: bool | None = None
+    last_aim: target.Target | None = None
     try:
         while not stop:
             t0 = time.monotonic()
@@ -160,7 +161,11 @@ def run(cfg: config_mod.Config, once: bool = False) -> config_mod.Config | None:
                 errors.append(problem)
             day_start, _ = cfg.heater.heating_day(now)
             heated = journal.heated(day_start, now, cfg.period_s, cfg.dry_run)
-            decision = ctrl.step(now, measured, tempo, clock_ok=clock_ok, heated=heated, manual=order)
+            aim = target.read(cfg, now)
+            if aim != last_aim:
+                log.info("temps de chauffe visé : %.0f min — %s", aim.heating / timedelta(minutes=1), aim.reason)
+                last_aim = aim
+            decision = ctrl.step(now, measured, tempo, clock_ok=clock_ok, heated=heated, target=aim.heating, manual=order)
 
             if not cfg.dry_run:
                 try:

@@ -39,7 +39,7 @@ class Config:
     http_timeout_s: float
     journal_path: Path
     meter_store: Path  # relevés des compteurs Zélec
-    estimate_store: Path  # puissance du ballon, mesurée à ses marches montantes
+    estimate_store: Path  # puissance du ballon et temps de chauffe visé, calculés à 6h
     surplus_window: timedelta
     surplus_min_coverage: float
     surplus_max_age: timedelta
@@ -112,6 +112,8 @@ def parse(text: str, path: Path) -> Config:
             offpeak=tuple(_range(r) for r in wh["offpeak_ranges"]),
             offpeak_margin=timedelta(minutes=wh["offpeak_margin_min"]),
             heating_target=timedelta(minutes=wh["heating_target_min"]),
+            heating_step=timedelta(minutes=wh["heating_step_min"]),
+            heating_floor=timedelta(minutes=wh["heating_floor_min"]),
             heating_day_start=_hhmm(wh["heating_day_start"]),
             change_interval=timedelta(minutes=wh["change_interval_min"]),
             max_report_age=timedelta(minutes=wh["max_report_age_min"]),

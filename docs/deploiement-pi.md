@@ -222,6 +222,14 @@ réelle du ballon ; l'exemple garde 3000 W : reporter ce réglage si on le recop
 Après le `rsync`, lancer `sudo systemctl start domotic-estimate`, puis redémarrer
 `domotic` et `domotic-web`.
 
+**Passer à la version « temps de chauffe ajusté ».** Le nouveau code refuse de
+démarrer sans `heating_step_min` ni `heating_floor_min` (`[water_heater]`), que
+l'ancien ignore : compléter `config.toml` **avant** de redémarrer, d'après
+`config/config.example.toml`. Lancer ensuite `sudo systemctl start domotic-estimate`,
+qui enregistre la valeur de départ : le premier ajustement a lieu le lendemain à 6h.
+Redémarrer `domotic`, puis `domotic-web`. Vérifier le temps visé et sa raison dans
+le panneau Chauffe-eau.
+
 **Changer la configuration.** Modifier `/etc/domotic/controller/config.toml` : le
 contrôleur l'applique au cycle suivant, sans redémarrage du service. Une version
 invalide est refusée et signalée dans le journal système ; la précédente reste
