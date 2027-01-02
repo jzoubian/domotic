@@ -13,7 +13,7 @@ from domotic import backup, zelec
 from domotic.config import Config
 from domotic.estimate import EstimateConfig, read_only
 from domotic.journal import heated
-from domotic.water_heater import Surplus
+from domotic.water_heater import Params, Surplus, Tempo
 
 
 @dataclass(frozen=True)
@@ -75,7 +75,7 @@ class DayEstimate:
     """Une journée de chauffe : ce qui était prévu à 6h, ce qui a été mesuré ; None si inconnu."""
 
     day: date
-    blue_w: float | None = None  # excédent minimal prévu pour chauffer
+    blue_w: float | None = None  # excédent minimal pour chauffer, aux prix actuels
     white_w: float | None = None
     predicted_power_w: float | None = None  # ballon, moyenne des dernières nuits
     heating_min: float | None = None  # temps de chauffe prévu
@@ -172,14 +172,17 @@ def _meter(rows: list[zelec.Sample], midnight: datetime) -> Meter:
     )
 
 
-def _estimates(db: sqlite3.Connection, since: date) -> list[DayEstimate]:
+def _estimates(db: sqlite3.Connection, since: date, heater: Params) -> list[DayEstimate]:
+    """L'excédent minimal est recalculé aux prix actuels : celui de la base date des prix et de la formule du jour."""
     found: dict[date, dict] = {}
-    for day, blue, white, power, heating, at_least in db.execute(
-        "SELECT day, required_surplus_blue_w, required_surplus_white_w, heater_power_w, heating_min, at_least"
+    for day, power, heating, at_least in db.execute(
+        "SELECT day, heater_power_w, heating_min, at_least"
         " FROM prediction WHERE day >= ?", (since.isoformat(),)
     ):
         found[date.fromisoformat(day)] = dict(
-            blue_w=blue, white_w=white, predicted_power_w=power, heating_min=heating, at_least=bool(at_least))
+            blue_w=None if power is None else heater.required_surplus_w(Tempo.BLUE, power),
+            white_w=None if power is None else heater.required_surplus_w(Tempo.WHITE, power),
+            predicted_power_w=power, heating_min=heating, at_least=bool(at_least))
     for day, solar, night, full, thermostat, power, house, note in db.execute(
         "SELECT day, solar_min, night_min, full, thermostat_utc, heater_power_w, house_load_w, note"
         " FROM heating_day WHERE day >= ?", (since.isoformat(),)
@@ -203,7 +206,7 @@ def _metering(cfg: Config, meters: EstimateConfig, now: datetime) -> Metering:
             solar = zelec.samples(db, zelec.PRODUCTION, midnight, now)
         if meters.store.exists():  # créée par la première estimation, à 6h
             with closing(read_only(meters.store)) as db:
-                estimates = _estimates(db, now.date() - timedelta(days=_HISTORY_DAYS))
+                estimates = _estimates(db, now.date() - timedelta(days=_HISTORY_DAYS), cfg.heater)
     except sqlite3.Error as exc:
         error = str(exc)
     measured = [e.predicted_power_w for e in estimates if e.predicted_power_w is not None]

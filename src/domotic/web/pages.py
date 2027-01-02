@@ -372,7 +372,7 @@ def _forecast(cfg: Config, snap: Snapshot, now: datetime) -> str:
         ])
         + (_note("info", "Certains jours, le Shelly s'est ouvert avant la coupure du thermostat : "
                          "le besoin réel peut être plus long") if current.at_least else "")
-        + f"</section><section><h2>Démarrage solaire : excédent minimal (W)</h2>{thresholds}</section>"
+        + f"</section><section><h2>Démarrage solaire : excédent minimal (W)</h2>{thresholds}<p class='sub'>Selon la puissance du ballon prévue chaque jour, aux prix actuels.</p></section>"
         f"<section><h2>Temps de chauffe (h)</h2>{heating}"
         '<details id="estimates"><summary>Tableau par jour</summary><div class="scroll"><table><thead><tr><th>Jour</th>'
         "<th>Excédent min. bleu</th><th>Excédent min. blanc</th><th>Chauffe prévue</th><th>Soleil mesuré</th>"

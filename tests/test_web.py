@@ -1,5 +1,6 @@
 """Interface web : modification protégée du fichier réel, affichage depuis le journal."""
 
+import sqlite3
 import threading
 import urllib.error
 import urllib.request
@@ -280,6 +281,21 @@ def test_surplus_shown_is_the_one_the_controller_used(site):
     for panel in ("/tarifs", "/chauffe-eau"):
         store_estimate(path, now)
         assert "1\u202f113\u00a0W" in fetch(url + panel)[1]
+
+
+def test_forecast_history_follows_the_current_prices(site):
+    # Une prévision enregistrée avant la prise en compte du rachat ne doit pas garder son ancienne valeur.
+    url, path, journal = site
+    now = datetime.now(timezone.utc)
+    tick(journal, now)
+    store_estimate(path, now)
+    db = sqlite3.connect(path.parent / "estimate.sqlite")
+    db.execute("UPDATE prediction SET required_surplus_blue_w = 477, required_surplus_white_w = 531")
+    db.commit()
+    db.close()
+    page = fetch(f"{url}/chauffe-eau")[1]
+    assert "477" not in page and "531" not in page
+    assert page.count("1\u202f207\u00a0W") >= 2  # valeur du jour et historique
 
 
 def test_resale_above_the_night_price_is_shown_as_never_profitable(site):
