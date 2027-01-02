@@ -14,7 +14,7 @@ from domotic.enphase import InverterReport
 from domotic.journal import Journal
 from domotic.ntp import ClockCheck
 from domotic.tempo import TempoDay
-from domotic.water_heater import PvReading, Tempo
+from domotic.water_heater import PvReading, Surplus, Tempo
 from domotic.web import settings
 from domotic.web.pin import PinError, PinGuard, read_pin
 from domotic.web.server import Server, WebConfig
@@ -26,7 +26,7 @@ PIN = "042137"
 @pytest.fixture
 def site(tmp_path):
     path = tmp_path / "config.toml"
-    path.write_text(EXAMPLE.read_text().replace("/var/lib/domotic/journal.sqlite", str(tmp_path / "j.sqlite"))
+    path.write_text(EXAMPLE.read_text().replace("/var/lib/domotic", str(tmp_path))
                     .replace("/etc/domotic/controller/manual.json", str(tmp_path / "manual.json")))
     cfg = config.load(path)
     meters = tmp_path / "zelec.toml"
@@ -205,16 +205,18 @@ def test_refused_forced_heating_writes_nothing(site, form, status):
     assert command(path) is None
 
 
-def test_price_change_moves_the_break_even_production(site):
+def test_price_change_moves_the_required_surplus(site):
     url, path, _ = site
     before = config.load(path)
     form = {s.key: str(settings.current(before.text, s)) for s in settings.PRICES}
-    form |= {"pin": PIN, "hash": before.hash, "blue_peak": "20,50"}
+    form |= {"pin": PIN, "hash": before.hash, "blue_peak": "20,50", "resale": "9,5"}
     status, page = fetch(f"{url}/tarifs/modifier", form)
     after = config.load(path).heater
     assert status == 200 and "20,50" in page
     assert after.prices[Tempo.BLUE].peak == 20.5
-    assert after.off_threshold_w(Tempo.BLUE) > before.heater.off_threshold_w(Tempo.BLUE)
+    assert after.resale == 9.5 and "9,50 cts" in page
+    assert after.required_surplus_w(Tempo.BLUE, 3000) > before.heater.required_surplus_w(Tempo.BLUE, 3000)
+    assert f"{after.required_surplus_w(Tempo.BLUE, 3000):,.0f}".replace(",", "\u202f") in page
     assert after.prices[Tempo.RED] == before.heater.prices[Tempo.RED]
 
 
@@ -264,22 +266,32 @@ def test_measured_power_and_energy_are_shown(site):
     assert "Production Enlighten" in page and "Consommation mesurée" in page
 
 
-def test_measured_surplus_is_compared_with_the_required_one(site):
+def test_surplus_shown_is_the_one_the_controller_used(site):
     url, path, journal = site
     now = datetime.now(timezone.utc)
-    tz = config.load(path).heater.timezone
-    if now.astimezone(tz).hour == 0 and now.astimezone(tz).minute < 5:
-        pytest.skip("la journée affichée vient de commencer")
-    journal.tick(ts=now, pv=None, tempo=Tempo.BLUE, on_wanted=False, reason="", dry_run=True, error=None)
-    db = zelec.open_store(estimate.load_config(path.parent / "zelec.toml").zelec_store)
-    db.executemany("INSERT INTO sample VALUES (?, 60, ?, ?, ?, 'h')", [
-        ((now - timedelta(minutes=m)).isoformat(timespec="milliseconds"), meter, wh, wh)
-        for m in range(1, 40) for meter, wh in (("consommation", 10), ("production", 30))])
-    db.commit()
-    db.close()
+    tick(journal, now)
+    zelec.open_store(estimate.load_config(path.parent / "zelec.toml").zelec_store).close()
+    assert "Excédent inconnu du contrôleur" in fetch(f"{url}/suivi")[1]
+    journal.surplus(now, Surplus(1800, 600, 2442, now), 1113)
     page = fetch(f"{url}/suivi")[1]
-    assert "1\u202f200\u00a0W" in page and "Excédent suffisant" in page  # 1800 W de soleil, maison 600 W
-    assert "Ballon pas encore mesuré" in page and "Seuil de chauffe" in page
+    assert "1\u202f200\u00a0W" in page and "1\u202f113\u00a0W" in page and "Excédent suffisant" in page
+    assert "1\u202f513\u00a0W" in page and "Seuil de chauffe" in page
+    # Même valeur dans les deux autres panneaux.
+    for panel in ("/tarifs", "/chauffe-eau"):
+        store_estimate(path, now)
+        assert "1\u202f113\u00a0W" in fetch(url + panel)[1]
+
+
+def test_resale_above_the_night_price_is_shown_as_never_profitable(site):
+    url, path, journal = site
+    now = datetime.now(timezone.utc)
+    path.write_text(path.read_text().replace("resale = 10.00", "resale = 15.00"))
+    tick(journal, now)
+    store_estimate(path, now)
+    journal.surplus(now, Surplus(1800, 600, 2442, now), float("inf"))
+    for panel in ("/tarifs", "/chauffe-eau", "/suivi"):
+        status, page = fetch(url + panel)
+        assert status == 200 and "jamais rentable" in page
 
 
 def store_estimate(path, now, **changes):
@@ -299,7 +311,7 @@ def test_forecast_is_shown_next_to_the_settings_in_force(site):
     assert "Première estimation" in fetch(f"{url}/chauffe-eau")[1] or "illisibles" in fetch(f"{url}/chauffe-eau")[1]
     store_estimate(path, now, full=True, thermostat=now - timedelta(hours=8))
     page = fetch(f"{url}/chauffe-eau")[1]
-    assert f"{2650 * (1 - 13.56 / 16.54):.0f}\u00a0W" in page and "2\u202f650\u00a0W (réglage 3\u202f000\u00a0W)" in page
+    assert "1\u202f207\u00a0W" in page and "2\u202f650\u00a0W (réglage 3\u202f000\u00a0W)" in page
     assert "2 h 05" in page and "au moins" not in page
     store_estimate(path, now, full=False)
     assert "au moins 2 h 05" in fetch(f"{url}/chauffe-eau")[1]

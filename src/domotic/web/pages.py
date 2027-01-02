@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import math
 from collections.abc import Callable
 from dataclasses import dataclass
 from datetime import datetime, timedelta
@@ -10,7 +11,6 @@ from zoneinfo import ZoneInfo
 
 from domotic import backup
 from domotic.config import Config
-from domotic.estimate import required_surplus_w
 from domotic.manual import Manual
 from domotic.tempo import season_start
 from domotic.water_heater import Tempo
@@ -276,8 +276,8 @@ def _heater(cfg: Config, snap: Snapshot, now: datetime) -> str:
             ("Heures creuses", ranges),
             ("Marge au début et à la fin", f"{margin} min"),
             ("Plage solaire", f"{p.window_start:%H:%M} – {p.window_end:%H:%M}"),
-            ("Puissance du ballon", _watts(p.heater_power_w)),
-            ("Consommation supposée de la maison", _watts(p.house_load_w)),
+            ("Puissance du ballon, avant toute mesure", _watts(p.heater_power_w)),
+            ("Écart pour démarrer", _watts(p.hysteresis_w)),
             ("Serveur NTP", cfg.ntp_server),
         ]) + '<p class="sub">Modifiables dans le fichier de configuration.</p></section>'
     )
@@ -288,11 +288,24 @@ def _minutes(value: float | None) -> str:
 
 
 def _optional_watts(value: float | None) -> str:
-    return "—" if value is None else _watts(value)
+    if value is None:
+        return "—"
+    return _watts(value) if math.isfinite(value) else "jamais rentable"
+
+
+def _finite(value: float | None) -> float | None:
+    return value if value is not None and math.isfinite(value) else None
+
+
+def _heater_power(cfg: Config, snap: Snapshot) -> float:
+    """Puissance du ballon retenue par le contrôleur."""
+    if snap.surplus:
+        return snap.surplus[-1][1].heater_power_w
+    return snap.metering.heater_power_w if snap.metering else cfg.heater.heater_power_w
 
 
 def _forecast(cfg: Config, snap: Snapshot, now: datetime) -> str:
-    """Prévisions de 6h, à comparer aux réglages : le contrôleur ne s'en sert pas."""
+    """Prévisions de 6h ; le contrôleur n'utilise que la puissance du ballon."""
     m, p, tz = snap.metering, cfg.heater, cfg.heater.timezone
     if m is None:
         return ""
@@ -324,8 +337,8 @@ def _forecast(cfg: Config, snap: Snapshot, now: datetime) -> str:
 
     thresholds = chart(
         "Excédent minimal prévu pour chauffer au soleil, en watts",
-        [Series("Jour bleu", "s1", points(lambda e: e.blue_w), 1.5),
-         Series("Jour blanc", "s2", points(lambda e: e.white_w), 1.5)], _watts, 1000, None)
+        [Series("Jour bleu", "s1", points(lambda e: _finite(e.blue_w)), 1.5),
+         Series("Jour blanc", "s2", points(lambda e: _finite(e.white_w)), 1.5)], _watts, 1000, None)
     target_h = p.heating_target / timedelta(hours=1)
     heating = chart(
         "Temps de chauffe par jour, en heures",
@@ -345,14 +358,14 @@ def _forecast(cfg: Config, snap: Snapshot, now: datetime) -> str:
         for e in reversed(m.estimates)
     )
     return (
-        f'<section>{title}<p class="sub">Calculées à 6h, pour information : le contrôleur garde ses réglages. '
+        f'<section>{title}<p class="sub">Calculées à 6h. Le contrôleur se sert de la puissance du ballon, pas du temps de chauffe. '
         "Excédent minimal : production moins consommation de la maison à partir de laquelle chauffer "
         f"coûte moins cher qu'en heures creuses.</p>{late}"
         + _rows([
             ("Puissance du ballon, mesurée la nuit",
              f"{_optional_watts(current.predicted_power_w)} (réglage {_watts(p.heater_power_w)})"),
-            ("Excédent minimal, jour bleu", _optional_watts(current.blue_w)),
-            ("Excédent minimal, jour blanc", _optional_watts(current.white_w)),
+            ("Excédent minimal, jour bleu", _optional_watts(p.required_surplus_w(Tempo.BLUE, _heater_power(cfg, snap)))),
+            ("Excédent minimal, jour blanc", _optional_watts(p.required_surplus_w(Tempo.WHITE, _heater_power(cfg, snap)))),
             ("Temps de chauffe prévu",
              f"{at_least if current.heating_min is not None else ''}{_minutes(current.heating_min)}"
              f" (réglage {_duration(p.heating_target)})"),
@@ -387,18 +400,20 @@ def order_form(order: Order, cfg: Config, error: str | None = None) -> str:
 
 def _prices(cfg: Config, snap: Snapshot, now: datetime) -> str:
     p = cfg.heater
+    power = _heater_power(cfg, snap)
     rows = "".join(
         f'<tr><td><i class="swatch {_TEMPO_CLASS[color.value]}"></i>{color.value.capitalize()}</td>'
         f"<td>{_price(p.prices[color].offpeak)}</td><td>{_price(p.prices[color].peak)}</td>"
-        f"<td>{'pas de chauffe' if color is Tempo.RED else _watts(p.off_threshold_w(color))}</td></tr>"
+        f"<td>{'pas de chauffe' if color is Tempo.RED else _optional_watts(p.required_surplus_w(color, power))}</td></tr>"
         for color in (Tempo.BLUE, Tempo.WHITE, Tempo.RED)
     )
     return (
         "<section><h2>Prix d'achat (cts € TTC/kWh)</h2><table><thead><tr><th>Jour</th><th>Heures creuses</th>"
-        f"<th>Heures pleines</th><th>Production rentable</th></tr></thead><tbody>{rows}</tbody></table>"
-        '<p class="sub">Au-dessus de la production rentable, chauffer en journée coûte moins cher que d\'attendre '
-        f"les heures creuses, pour un ballon de {_watts(p.heater_power_w)} et une maison qui consomme "
-        f"{_watts(p.house_load_w)}. La chauffe démarre {_watts(p.hysteresis_w)} plus haut.</p>"
+        f"<th>Heures pleines</th><th>Excédent minimal</th></tr></thead><tbody>{rows}</tbody></table>"
+        + _rows([("Rachat du surplus", f"{_price(p.resale)} cts €/kWh")])
+        + '<p class="sub">Excédent : production moins consommation de la maison. Au-dessus du minimum, chauffer en '
+        "journée coûte moins cher que de vendre ce surplus et d'attendre les heures creuses, pour un ballon de "
+        f"{_watts(power)}. La chauffe démarre {_watts(p.hysteresis_w)} plus haut.</p>"
         f'<a class="button" href="{PRICES.path}/modifier">Modifier les prix</a></section>'
     )
 
@@ -461,9 +476,9 @@ def _meters_now(cfg: Config, snap: Snapshot, now: datetime) -> str:
 def _required_surplus(cfg: Config, snap: Snapshot, now: datetime) -> float | None:
     """Excédent minimal du jour ; None si Tempo interdit la chauffe solaire."""
     color = Tempo(snap.tick.tempo) if snap.tick else Tempo.UNKNOWN
-    if snap.metering is None or cfg.heater.is_red(color, now.astimezone(cfg.heater.timezone)):
+    if cfg.heater.is_red(color, now.astimezone(cfg.heater.timezone)):
         return None
-    return required_surplus_w(snap.metering.heater_power_w, cfg.heater, color)
+    return cfg.heater.required_surplus_w(color, _heater_power(cfg, snap))
 
 
 def _meters_card(cfg: Config, snap: Snapshot, now: datetime) -> str:
@@ -471,15 +486,19 @@ def _meters_card(cfg: Config, snap: Snapshot, now: datetime) -> str:
     if m is None:
         return f"<section><h2>Compteurs Zélec</h2>{_meters_note(snap, now, cfg.heater.timezone)}</section>"
     required = _required_surplus(cfg, snap, now)
-    last = m.balances[-1] if m.balances and now - m.balances[-1][0] <= timedelta(minutes=10) else None
+    start = None if required is None else required + cfg.heater.hysteresis_w
+    last = snap.surplus[-1][1] if snap.surplus and now - snap.surplus[-1][0] <= timedelta(minutes=5) else None
     surplus = _rows([
-        ("Maison sans le ballon", _watts(last[1].house_w) if last else "—"),
-        ("Excédent (production − maison)", _watts(last[1].surplus_w) if last else "—"),
-        ("Excédent minimal pour chauffer", "pas de chauffe (Tempo)" if required is None else _watts(required)),
+        ("Maison sans le ballon", _watts(last.house_w) if last else "—"),
+        ("Excédent (production − maison)", _watts(last.watts) if last else "—"),
+        ("Excédent minimal pour chauffer", "pas de chauffe (Tempo)" if required is None else _optional_watts(required)),
+        ("Excédent pour démarrer", "—" if start is None else _optional_watts(start)),
     ])
-    if last and required is not None:
+    if last is None:
+        surplus += _note("warn", "Excédent inconnu du contrôleur : pas de chauffe solaire")
+    elif required is not None:
         surplus += _note("ok", "Excédent suffisant : chauffer coûte moins cher qu'en heures creuses") \
-            if last[1].surplus_w >= required else _note("info", "Excédent insuffisant pour chauffer")
+            if last.watts >= required else _note("info", "Excédent insuffisant pour chauffer")
     if not m.power_measured:
         surplus += _note("info", f"Ballon pas encore mesuré : calcul avec le réglage, {_watts(m.heater_power_w)}")
     energy = _rows([("Produit aujourd'hui", _kwh(m.production.kwh)), ("Consommé aujourd'hui", _kwh(m.consumption.kwh))])
@@ -505,17 +524,18 @@ def _day_chart(cfg: Config, snap: Snapshot, now: datetime) -> str:
         series += [Series("Production mesurée", "s3", hours(m.production.watts), 2.5 * bin_h),
                    Series("Consommation mesurée", "s2", hours(m.consumption.watts), 2.5 * bin_h)]
     required = _required_surplus(cfg, snap, now)
-    if m is not None and required is not None:
-        # Suit la maison : la production doit la couvrir, plus l'excédent minimal.
-        series.append(Series("Seuil de chauffe", "limit",
-                             hours([(ts, b.house_w + required) for ts, b in m.balances]), 2.5 * bin_h))
+    if required is not None:
+        # Suit la maison : la production doit la couvrir, plus l'excédent minimal. Une valeur par
+        # tranche suffit, le contrôleur enregistre déjà des moyennes.
+        bins = {(ts - start) // BIN: (ts, s.house_w + needed) for ts, s, needed in snap.surplus if math.isfinite(needed)}
+        series.append(Series("Seuil de chauffe", "limit", hours(list(bins.values())), 2.5 * bin_h))
     chart = line_chart(
         "Production et consommation du jour en watts", series, (0, 24), [(h, f"{h} h") for h in range(0, 25, 6)],
         lambda h: f"{(start + timedelta(hours=h)).astimezone(tz):%H:%M}", _watts, 3000)
-    if required is not None:
+    if required is not None and math.isfinite(required):
         chart += ('<p class="sub">Seuil de chauffe : consommation lissée de la maison, sans le ballon, '
-                  f"plus l'excédent minimal de {_watts(required)}. Pour information : le contrôleur compare "
-                  "encore la production Enlighten à son seuil fixe.</p>")
+                  f"plus l'excédent minimal de {_watts(required)}. La chauffe démarre "
+                  f"{_watts(cfg.heater.hysteresis_w)} au-dessus et s'arrête en dessous.</p>")
     by_hour: dict[int, dict[str, list[float]]] = {}
     for s in series:
         for h, w in s.points:

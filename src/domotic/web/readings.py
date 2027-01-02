@@ -11,8 +11,9 @@ from zoneinfo import ZoneInfo
 
 from domotic import backup, zelec
 from domotic.config import Config
-from domotic.estimate import Balance, EstimateConfig, balance, house_load, read_only
-from domotic.journal import closed_periods, heated
+from domotic.estimate import EstimateConfig, read_only
+from domotic.journal import heated
+from domotic.water_heater import Surplus
 
 
 @dataclass(frozen=True)
@@ -97,7 +98,6 @@ class Metering:
     estimates: list[DayEstimate]  # du plus ancien au plus récent
     heater_power_w: float  # mesurée la nuit, ou celle du réglage en attendant
     power_measured: bool
-    balances: list[tuple[datetime, Balance]]  # une valeur par tranche de BIN, moyennée sur `surplus_window`
     error: str | None = None
 
 
@@ -111,6 +111,7 @@ class Snapshot:
 
     tick: Tick | None
     heated: timedelta  # depuis le début de la journée de chauffe
+    surplus: list[tuple[datetime, Surplus, float]]  # aujourd'hui, avec l'excédent minimal appliqué par le contrôleur
     pv_today: list[tuple[datetime, float]]  # une valeur par remontée, pas par cycle
     inverters: list[Inverter]
     token_read: bool
@@ -189,8 +190,7 @@ def _estimates(db: sqlite3.Connection, since: date) -> list[DayEstimate]:
     return [DayEstimate(day, **values) for day, values in sorted(found.items())]
 
 
-def _metering(cfg: Config, meters: EstimateConfig, now: datetime, closed: list[tuple[datetime, datetime]]) -> Metering:
-    """`closed` : périodes où le Shelly était fermé, depuis `house_window` avant minuit."""
+def _metering(cfg: Config, meters: EstimateConfig, now: datetime) -> Metering:
     # Une panne des compteurs ne doit pas masquer l'état du chauffe-eau.
     midnight = day_start(now, cfg.heater.timezone)
     load: list[zelec.Sample] = []
@@ -199,9 +199,8 @@ def _metering(cfg: Config, meters: EstimateConfig, now: datetime, closed: list[t
     error = None
     try:
         with closing(read_only(meters.zelec_store)) as db:
-            since = midnight - meters.house_window
-            load = zelec.samples(db, zelec.CONSUMPTION, since, now)
-            solar = zelec.samples(db, zelec.PRODUCTION, since, now)
+            load = zelec.samples(db, zelec.CONSUMPTION, midnight, now)
+            solar = zelec.samples(db, zelec.PRODUCTION, midnight, now)
         if meters.store.exists():  # créée par la première estimation, à 6h
             with closing(read_only(meters.store)) as db:
                 estimates = _estimates(db, now.date() - timedelta(days=_HISTORY_DAYS))
@@ -209,10 +208,7 @@ def _metering(cfg: Config, meters: EstimateConfig, now: datetime, closed: list[t
         error = str(exc)
     measured = [e.predicted_power_w for e in estimates if e.predicted_power_w is not None]
     power = measured[-1] if measured else cfg.heater.heater_power_w
-    house = house_load(load, closed, power, cfg.heater, meters)
-    balances = [(ts, b) for ts, group in _bins([s for s in load if s.start >= midnight], midnight)
-                if (b := balance(house, solar, group[-1].end, meters)) is not None]
-    return Metering(_meter(load, midnight), _meter(solar, midnight), estimates, power, bool(measured), balances, error)
+    return Metering(_meter(load, midnight), _meter(solar, midnight), estimates, power, bool(measured), error)
 
 
 def _backup(path: Path | None) -> backup.Status | str | None:
@@ -237,6 +233,12 @@ def read(cfg: Config, now: datetime, meters: EstimateConfig | None = None,
         return Snapshot(
             tick=Tick(_dt(row[0]), row[1], _dt(row[2]), row[3], bool(row[4]), row[5], bool(row[6]), row[7]) if row else None,
             heated=heated(db, cfg.heater.heating_day(now)[0], now, cfg.period_s, cfg.dry_run),
+            surplus=[
+                (_dt(ts), Surplus(production, house, power, _dt(ts)), required)
+                for ts, production, house, power, required in db.execute(
+                    "SELECT ts_utc, production_w, house_w, heater_power_w, required_w FROM surplus"
+                    " WHERE ts_utc >= ? ORDER BY ts_utc", (midnight,))
+            ],
             pv_today=[
                 (_dt(report), w)
                 for report, w, _ in db.execute(
@@ -262,8 +264,6 @@ def read(cfg: Config, now: datetime, meters: EstimateConfig | None = None,
             clock=_clock(db),
             enphase_failure=_last_failure(db, last_day, ("enphase:",)),
             tempo_failure=_last_failure(db, last_day, ("tempo:", "tempo demain:")),
-            metering=_metering(cfg, meters, now, closed_periods(
-                db, day_start(now, cfg.heater.timezone) - meters.house_window, now, cfg.period_s, dry_run=False,
-            )) if meters else None,
+            metering=_metering(cfg, meters, now) if meters else None,
             backup=_backup(backup_status),
         )

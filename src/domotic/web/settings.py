@@ -85,7 +85,7 @@ Setting = IntSetting | PriceSetting | MonthsSetting
 
 ENLIGHTEN: tuple[Setting, ...] = (
     IntSetting("water_heater", "max_report_age_min", "Âge maximal d'une mesure", "min", 16, 60,
-               "Au-delà, la production est jugée périmée et la chauffe solaire s'arrête. "
+               "Au-delà, la production Enlighten est affichée comme périmée. Sans effet sur la chauffe. "
                "Les remontées arrivent environ toutes les 15 min."),
 )
 HEATER: tuple[Setting, ...] = (
@@ -104,7 +104,8 @@ PRICES: tuple[Setting, ...] = tuple(
     PriceSetting("prices", f"{color}_{period}", f"{color_label} {period_label}")
     for color, color_label in (("blue", "Bleu"), ("white", "Blanc"), ("red", "Rouge"))
     for period, period_label in (("offpeak", "heures creuses"), ("peak", "heures pleines"))
-)
+) + (PriceSetting("prices", "resale", "Rachat du surplus", low=0,
+                  help="Prix payé pour le surplus injecté ; 0 s'il n'est pas vendu"),)
 
 _write_lock = threading.Lock()
 

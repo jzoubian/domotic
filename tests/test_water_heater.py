@@ -1,20 +1,21 @@
 """Comportement du contrôleur sur des scénarios de journée simulés (pas de 1 min)."""
 
+from dataclasses import replace
 from datetime import datetime, time, timedelta, timezone
 from zoneinfo import ZoneInfo
 
 import pytest
 
 from domotic.manual import Manual
-from domotic.water_heater import OffPeakRange, Params, PvReading, Tariff, Tempo, WaterHeaterController
+from domotic.water_heater import OffPeakRange, Params, Surplus, Tariff, Tempo, WaterHeaterController
 
 PARIS = ZoneInfo("Europe/Paris")
 PARAMS = Params(
-    # Jour bleu : rentable à partir de 840 W environ, marche à partir de 1240 W.
+    # Jour bleu, ballon de 3 kW : rentable à partir de 1370 W d'excédent environ, marche à partir de 1770 W.
     heater_power_w=3000,
-    house_load_w=300,
     hysteresis_w=400,
     prices={Tempo.BLUE: Tariff(13.56, 16.54), Tempo.WHITE: Tariff(15.36, 19.21), Tempo.RED: Tariff(16.15, 72.95)},
+    resale=10.0,
     offpeak=(OffPeakRange(time(22), time(6)),),
     offpeak_margin=timedelta(minutes=10),
     heating_target=timedelta(hours=3),
@@ -32,15 +33,15 @@ def paris(y, mo, d, h, mi=0):
     return datetime(y, mo, d, h, mi, tzinfo=PARIS).astimezone(timezone.utc)
 
 
-def simulate(start, profile_w, tempo=Tempo.BLUE, report_lag=timedelta(minutes=2), ctrl=None, clock_ok=True, manual=None,
+def simulate(start, profile_w, tempo=Tempo.BLUE, ctrl=None, clock_ok=True, manual=None,
              heated=timedelta(0)):
-    """Déroule un profil de production minute par minute ; renvoie les décisions."""
+    """Déroule un profil d'excédent minute par minute ; renvoie les décisions."""
     ctrl = ctrl or WaterHeaterController(PARAMS, start - timedelta(hours=1))
     out = []
     for i, w in enumerate(profile_w):
         now = start + timedelta(minutes=i)
-        pv = None if w is None else PvReading(w, now - report_lag)
-        out.append(ctrl.step(now, pv, tempo, clock_ok=clock_ok, heated=heated, manual=manual))
+        surplus = None if w is None else Surplus(w + 500, 500, PARAMS.heater_power_w, now)
+        out.append(ctrl.step(now, surplus, tempo, clock_ok=clock_ok, heated=heated, manual=manual))
         heated += timedelta(minutes=out[-1].on)
     return ctrl, out
 
@@ -49,62 +50,26 @@ def first_on(decisions):
     return next(i for i, d in enumerate(decisions) if d.on)
 
 
-def test_turns_on_only_after_confirmation_delay():
-    _, ds = simulate(paris(2026, 6, 15, 11), [2500] * 30)
-    assert first_on(ds) == 15
-    assert all(d.on for d in ds[15:])
-
-
-def envoy(watts_by_group, minutes):
-    """L'Envoy relu chaque minute : une nouvelle valeur toutes les 15 min seulement."""
-    start = paris(2026, 6, 15, 11)
-    ctrl = WaterHeaterController(PARAMS, start - timedelta(hours=1))
-    return [
-        ctrl.step(start + timedelta(minutes=i),
-                  PvReading(watts_by_group[i // 15], start + timedelta(minutes=i - i % 15)), Tempo.BLUE,
-                  clock_ok=True, heated=timedelta(0))
-        for i in range(minutes)
-    ]
-
-
-def test_rereading_the_same_envoy_report_does_not_confirm():
-    ds = envoy([2500, 1000], 30)  # une éclaircie vue par un seul groupe de remontées
-    assert not any(d.on for d in ds)
-
-
-def test_second_envoy_report_confirms_and_data_never_goes_stale():
-    ds = envoy([2500, 2500, 2500, 2500], 60)
-    assert first_on(ds) == 15
-    assert all(d.on for d in ds[15:])
-
-
-def test_short_cloud_gap_resets_confirmation():
-    profile = [2500] * 8 + [1100] + [2500] * 20
-    _, ds = simulate(paris(2026, 6, 15, 11), profile)
-    assert first_on(ds) == 9 + 15
-
-
 def test_hysteresis_keeps_heating_between_thresholds():
-    profile = [2500] * 30 + [1000] * 60
-    _, ds = simulate(paris(2026, 6, 15, 11), profile)
-    assert all(d.on for d in ds[15:])
+    _, ds = simulate(paris(2026, 6, 15, 11), [1500] * 30)
+    assert not any(d.on for d in ds)  # rentable, mais sous le seuil de marche
+    _, ds = simulate(paris(2026, 6, 15, 11), [2500] * 30 + [1500] * 60)
+    assert all(d.on for d in ds)
 
 
-def test_min_on_time_before_stopping_on_low_production():
-    profile = [2500] * 16 + [500] * 20  # passe en marche à t=15, chute à t=16
-    _, ds = simulate(paris(2026, 6, 15, 11), profile)
-    assert ds[15].on
-    assert all(d.on for d in ds[16:30])  # marche maintenue 15 min
-    assert not ds[30].on
+def test_min_on_time_before_stopping_on_low_surplus():
+    _, ds = simulate(paris(2026, 6, 15, 11), [2500] + [500] * 20)
+    assert all(d.on for d in ds[:15])  # marche maintenue 15 min
+    assert not ds[15].on
 
 
 def test_min_off_time_before_restarting():
-    ctrl, ds = simulate(paris(2026, 6, 15, 11), [2500] * 16 + [500] * 15)
-    assert not ds[-1].on  # arrêt à t=30
-    stop = paris(2026, 6, 15, 11) + timedelta(minutes=30)
+    ctrl, ds = simulate(paris(2026, 6, 15, 11), [2500] + [500] * 15)
+    assert not ds[-1].on  # arrêt à t=15
+    stop = paris(2026, 6, 15, 11, 15)
     _, ds2 = simulate(stop + timedelta(minutes=1), [2500] * 20, ctrl=ctrl)
-    # Production revenue dès la minute suivante : 15 min pour la confirmer, arrêt minimal alors écoulé.
-    assert first_on(ds2) == 15
+    assert first_on(ds2) == 14
+    assert ds2[0].reason == "durée minimale d'arrêt non atteinte"
 
 
 @pytest.mark.parametrize("tempo", [Tempo.RED])
@@ -125,16 +90,9 @@ def test_unknown_tempo_in_summer_is_allowed():
 
 
 def test_missing_measurement_opens_immediately_even_during_min_on():
-    profile = [2500] * 16 + [None]
-    _, ds = simulate(paris(2026, 6, 15, 11), profile)
-    assert ds[15].on and not ds[16].on
-    assert ds[16].reason == "production indisponible"
-
-
-def test_stale_measurement_opens():
-    _, ds = simulate(paris(2026, 6, 15, 11), [2500] * 20, report_lag=timedelta(minutes=21))
-    assert not any(d.on for d in ds)
-    assert ds[0].reason == "donnée Enphase périmée"
+    _, ds = simulate(paris(2026, 6, 15, 11), [2500, None])
+    assert ds[0].on and not ds[1].on
+    assert ds[1].reason == "excédent inconnu (compteurs)"
 
 
 def test_window_end_stops_heating():
@@ -148,7 +106,7 @@ def test_window_is_local_time_across_dst():
     # 29/03/2026 : passage à l'heure d'été. 9h locale = 07:00 UTC.
     _, ds = simulate(paris(2026, 3, 29, 8, 50), [2800] * 30, tempo=Tempo.BLUE)
     assert all(d.reason == "hors plage solaire" for d in ds[:10])
-    assert first_on(ds) == 25
+    assert first_on(ds) == 10
 
 
 def test_rejects_naive_or_local_time():
@@ -281,15 +239,35 @@ def test_forced_stop_wins_over_night_and_sun():
     assert not any(d.on for d in ds)
 
 
-@pytest.mark.parametrize("tempo", [Tempo.BLUE, Tempo.WHITE, Tempo.RED])
-def test_break_even_production_costs_exactly_the_offpeak_price(tempo):
-    price = PARAMS.prices[tempo]
-    grid_w = PARAMS.heater_power_w - (PARAMS.off_threshold_w(tempo) - PARAMS.house_load_w)
-    assert grid_w * price.peak == pytest.approx(PARAMS.heater_power_w * price.offpeak)
+@pytest.mark.parametrize("tempo", [Tempo.BLUE, Tempo.WHITE])
+@pytest.mark.parametrize("resale", [0, 10])
+def test_at_the_required_surplus_a_day_hour_costs_the_same_as_a_night_hour(tempo, resale):
+    params, price, heater = replace(PARAMS, resale=resale), PARAMS.prices[tempo], 2442
+
+    def day_minus_night(surplus):  # le surplus consommé n'est plus vendu
+        return (heater - surplus) * price.peak + surplus * resale - heater * price.offpeak
+
+    required = params.required_surplus_w(tempo, heater)
+    assert day_minus_night(required) == pytest.approx(0, abs=1e-6)
+    assert day_minus_night(required + 100) < 0 < day_minus_night(required - 100)
 
 
-def test_white_day_needs_more_sun_than_blue():
-    production = (PARAMS.on_threshold_w(Tempo.BLUE) + PARAMS.on_threshold_w(Tempo.WHITE)) / 2
-    for tempo, heats in ((Tempo.BLUE, True), (Tempo.WHITE, False)):
-        _, ds = simulate(paris(2026, 6, 15, 11), [production] * 30, tempo=tempo)
-        assert ds[-1].on is heats
+def test_selling_at_ten_cents_requires_more_sun():
+    assert PARAMS.required_surplus_w(Tempo.BLUE, 2442) == pytest.approx(1113, abs=1)
+    assert PARAMS.required_surplus_w(Tempo.WHITE, 2442) == pytest.approx(1021, abs=1)
+    assert PARAMS.required_surplus_w(Tempo.UNKNOWN, 2442) == PARAMS.required_surplus_w(Tempo.BLUE, 2442)
+
+
+def test_surplus_sold_above_the_night_price_is_never_used_for_heating():
+    start = paris(2026, 6, 15, 11)
+    ctrl = WaterHeaterController(replace(PARAMS, resale=14.0), start - timedelta(hours=1))
+    _, ds = simulate(start, [5000] * 30, ctrl=ctrl)  # 14,0 > 13,56 cts en heures creuses
+    assert not any(d.on for d in ds)
+
+
+def test_the_measured_heater_power_sets_the_threshold():
+    now = paris(2026, 6, 15, 11)
+    for heater_w, heats in ((2442, True), (3000, False)):  # marche à 1513 W ou à 1767 W
+        ctrl = WaterHeaterController(PARAMS, now - timedelta(hours=1))
+        assert ctrl.step(now, Surplus(2100, 500, heater_w, now), Tempo.BLUE,
+                         clock_ok=True, heated=timedelta(0)).on is heats

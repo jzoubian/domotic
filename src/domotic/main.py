@@ -15,7 +15,7 @@ from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
 from domotic import config as config_mod
-from domotic import enphase, manual, shelly
+from domotic import enphase, manual, shelly, surplus
 from domotic.journal import Journal
 from domotic.manual import Manual
 from domotic.ntp import ClockSource
@@ -141,9 +141,15 @@ def run(cfg: config_mod.Config, once: bool = False) -> config_mod.Config | None:
                 reports = enphase.read_inverters(cfg.enphase_host, cfg.enphase_token_file, cfg.http_timeout_s)
                 pv = enphase.aggregate(reports)
                 journal.inverters(reports)
-            except Exception as exc:  # toute panne de mesure => pas de donnée => Shelly ouvert
+            except Exception as exc:  # affichage seulement : la décision vient des compteurs
                 pv = None
                 errors.append(f"enphase: {exc}")
+
+            try:
+                measured = surplus.read(cfg, journal.db, now)
+            except Exception as exc:  # excédent inconnu : plus de chauffe solaire, la nuit continue
+                measured = None
+                errors.append(f"compteurs: {exc}")
 
             today = now.astimezone(cfg.heater.timezone).date()
             tempo = tempo_src.color(today)
@@ -154,7 +160,7 @@ def run(cfg: config_mod.Config, once: bool = False) -> config_mod.Config | None:
                 errors.append(problem)
             day_start, _ = cfg.heater.heating_day(now)
             heated = journal.heated(day_start, now, cfg.period_s, cfg.dry_run)
-            decision = ctrl.step(now, pv, tempo, clock_ok=clock_ok, heated=heated, manual=order)
+            decision = ctrl.step(now, measured, tempo, clock_ok=clock_ok, heated=heated, manual=order)
 
             if not cfg.dry_run:
                 try:
@@ -170,12 +176,14 @@ def run(cfg: config_mod.Config, once: bool = False) -> config_mod.Config | None:
                 if src.known:
                     journal.tempo_day(now, src.known)
 
+            if measured:
+                journal.surplus(now, measured, cfg.heater.required_surplus_w(tempo, measured.heater_power_w))
             error = "; ".join(errors) or None
             journal.tick(ts=now, pv=pv, tempo=tempo, on_wanted=decision.on,
                          reason=decision.reason, dry_run=cfg.dry_run, error=error)
             if decision.on != last_on:
-                log.info("%s — %s (pv=%s, tempo=%s)", "MARCHE" if decision.on else "ARRÊT",
-                         decision.reason, f"{pv.watts:.0f} W" if pv else "n/d", tempo.value)
+                log.info("%s — %s (excédent=%s, tempo=%s)", "MARCHE" if decision.on else "ARRÊT",
+                         decision.reason, f"{measured.watts:.0f} W" if measured else "n/d", tempo.value)
                 last_on = decision.on
             if error:
                 log.warning(error)

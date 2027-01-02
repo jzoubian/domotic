@@ -22,7 +22,7 @@ def config_file(tmp_path, monkeypatch):
         ("192.168.1.248", "127.0.0.1:1"),
         ("https://www.api-couleur-tempo.fr", "http://127.0.0.1:1"),
         ("/etc/domotic/enphase.token", str(tmp_path / "absent.token")),
-        ("/var/lib/domotic/journal.sqlite", str(tmp_path / "journal.sqlite")),
+        ("/var/lib/domotic", str(tmp_path)),
         ("/etc/domotic/controller/manual.json", str(tmp_path / "manual.json")),
         ("dry_run = true", "dry_run = false"),
     ]:
@@ -51,7 +51,7 @@ def test_unreachable_shelly_at_startup_is_journaled_not_fatal(config_file):
 
     [(on_wanted, dry_run, error)] = query(config_file, "SELECT on_wanted, dry_run, error FROM tick")
     assert (on_wanted, dry_run) == (0, 0)
-    for source in ("enphase:", "tempo:", "tempo demain:", "shelly:", "ntp:"):
+    for source in ("enphase:", "compteurs:", "tempo:", "tempo demain:", "shelly:", "ntp:"):
         assert source in error
 
 

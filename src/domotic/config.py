@@ -38,6 +38,11 @@ class Config:
     period_s: float
     http_timeout_s: float
     journal_path: Path
+    meter_store: Path  # relevés des compteurs Zélec
+    estimate_store: Path  # puissance du ballon mesurée la nuit
+    surplus_window: timedelta
+    surplus_min_coverage: float
+    surplus_max_age: timedelta
 
 
 def text_hash(text: str) -> str:
@@ -70,7 +75,7 @@ def parse(text: str, path: Path) -> Config:
     wh = raw["water_heater"]
     run = raw["run"]
     shelly = raw["shelly"]
-    tempo, ntp, prices = raw["tempo"], raw["ntp"], raw["prices"]
+    tempo, ntp, prices, surplus = raw["tempo"], raw["ntp"], raw["prices"], raw["surplus"]
     cfg = Config(
         path=path,
         text=text,
@@ -98,12 +103,12 @@ def parse(text: str, path: Path) -> Config:
         shelly_watchdog_s=int(shelly["watchdog_s"]),
         heater=Params(
             heater_power_w=float(wh["heater_power_w"]),
-            house_load_w=float(wh["house_load_w"]),
             hysteresis_w=float(wh["hysteresis_w"]),
             prices={
                 color: Tariff(float(prices[f"{key}_offpeak"]), float(prices[f"{key}_peak"]))
                 for color, key in ((Tempo.BLUE, "blue"), (Tempo.WHITE, "white"), (Tempo.RED, "red"))
             },
+            resale=float(prices["resale"]),
             offpeak=tuple(_range(r) for r in wh["offpeak_ranges"]),
             offpeak_margin=timedelta(minutes=wh["offpeak_margin_min"]),
             heating_target=timedelta(minutes=wh["heating_target_min"]),
@@ -119,6 +124,11 @@ def parse(text: str, path: Path) -> Config:
         period_s=float(run["period_s"]),
         http_timeout_s=float(run["http_timeout_s"]),
         journal_path=Path(run["journal"]),
+        meter_store=Path(surplus["meter_store"]),
+        estimate_store=Path(surplus["estimate_store"]),
+        surplus_window=timedelta(minutes=surplus["window_min"]),
+        surplus_min_coverage=float(surplus["min_coverage"]),
+        surplus_max_age=timedelta(minutes=surplus["max_age_min"]),
     )
     # Le chien de garde doit laisser passer plusieurs cycles manqués, mais pas trop.
     if not 2 * cfg.period_s <= cfg.shelly_watchdog_s <= 15 * 60:
@@ -129,4 +139,7 @@ def parse(text: str, path: Path) -> Config:
         raise ValueError("water_heater.offpeak_margin_min doit couvrir shelly.watchdog_s")
     if cfg.ntp_max_age_s <= cfg.ntp_period_s:
         raise ValueError("ntp.max_age_min doit dépasser ntp.period_s")
+    if not (cfg.surplus_window > timedelta(0) and cfg.surplus_max_age > timedelta(0)
+            and 0 < cfg.surplus_min_coverage <= 1):
+        raise ValueError("surplus : window_min et max_age_min > 0, min_coverage entre 0 et 1")
     return cfg

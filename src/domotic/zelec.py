@@ -23,8 +23,8 @@ est fausse jusqu'à la première réponse NTP. Les relevés sont donc datés en 
 monotone, gardés en mémoire, et convertis en UTC seulement une fois l'heure
 synchronisée. Une écriture en échec (base occupée) est retentée au relevé suivant.
 
-Ce programme mesure seulement : il ne commande rien, et son arrêt ne change
-rien à la chauffe.
+Ce programme mesure seulement. Le contrôleur lit ses relevés (`surplus.py`) : son
+arrêt supprime la chauffe solaire, pas celle de nuit.
 
 La logique de comptage (`PulseMeter`, `Recorder`) est testée sans matériel ; seule
 `watch()` touche aux GPIO (bibliothèque `gpiod`, dépendance optionnelle `pi`).

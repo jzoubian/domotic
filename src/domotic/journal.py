@@ -28,6 +28,13 @@ CREATE TABLE IF NOT EXISTS tick (
     config_hash TEXT NOT NULL REFERENCES config(hash)
 );
 CREATE INDEX IF NOT EXISTS tick_ts ON tick(ts_utc);
+CREATE TABLE IF NOT EXISTS surplus (
+    ts_utc TEXT PRIMARY KEY,
+    production_w REAL NOT NULL,
+    house_w REAL NOT NULL,
+    heater_power_w REAL NOT NULL,
+    required_w REAL NOT NULL
+);
 CREATE TABLE IF NOT EXISTS inverter (
     serial TEXT NOT NULL,
     report_utc TEXT NOT NULL,
@@ -114,6 +121,12 @@ class Journal:
                 self.config_hash,
             ),
         )
+        self.db.commit()
+
+    def surplus(self, ts, measured, required_w: float) -> None:
+        """Bilan des compteurs vu par la décision du cycle `ts`, et excédent minimal appliqué."""
+        self.db.execute("INSERT OR REPLACE INTO surplus VALUES (?, ?, ?, ?, ?)",
+                        (ts.isoformat(), measured.production_w, measured.house_w, measured.heater_power_w, required_w))
         self.db.commit()
 
     def heated(self, since: datetime, now: datetime, period_s: float, dry_run: bool) -> timedelta:

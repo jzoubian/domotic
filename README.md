@@ -13,19 +13,19 @@ des mesures est prévue à l'extérieur.
 
 ```mermaid
 flowchart LR
-    pv["Panneaux solaires"] --> envoy["Passerelle Enphase"]
-    envoy --> pi["Raspberry Pi<br>(décide)"]
+    pv["Panneaux solaires"] --> meters["Compteurs électriques<br>(production, maison)"]
+    meters --> pi["Raspberry Pi<br>(décide)"]
     tempo["Couleur Tempo du jour<br>(Internet)"] --> pi
     ntp["Heure vérifiée<br>(serveur NTP)"] --> pi
     pi --> shelly["Shelly<br>(relais)"] --> contactor["Contacteur"] --> heater["Ballon"]
 ```
 
-Toutes les minutes, le Pi **mesure** la production, la couleur Tempo et l'heure,
+Toutes les minutes, le Pi **mesure** l'excédent solaire, la couleur Tempo et l'heure,
 **décide**, **commande** le relais, puis **note** sa décision et sa raison dans
 un journal.
 
-- **Le jour** : chauffe si la production dépasse un seuil calculé d'après les
-  prix de l'électricité, et s'arrête au bout de 3 h. Jamais en heures pleines un
+- **Le jour** : chauffe si l'excédent solaire (production moins consommation de la
+  maison) dépasse un seuil calculé d'après les prix d'achat et de rachat, et s'arrête au bout de 3 h. Jamais en heures pleines un
   jour rouge.
 - **La nuit** : chauffe juste ce qui manque pour atteindre 3 h par jour, le plus
   tard possible.
@@ -44,7 +44,7 @@ réglages.
 |---|---|
 | Heures creuses | Plage de nuit (22h–6h) où l'électricité est moins chère |
 | Tempo | Offre EDF : chaque jour est bleu, blanc ou rouge. Les jours rouges, les heures pleines coûtent environ 4 fois plus cher |
-| Passerelle Enphase (Envoy) | Boîtier qui remonte la production des panneaux solaires |
+| Passerelle Enphase (Envoy) | Boîtier qui remonte la production des panneaux solaires ; affichée, sans effet sur la chauffe |
 | Shelly Pro 1 | Relais piloté par le réseau local, qui alimente la bobine du contacteur |
 | Contacteur | Interrupteur de puissance du ballon ; son sélecteur « 1 » force la chauffe sans le Pi |
 | Simulation (`dry_run`) | Le contrôleur décide et journalise sans commander le Shelly |
@@ -76,7 +76,7 @@ Essai en simulation, avec une vraie passerelle Enphase et un jeton d'accès :
 ```bash
 cp config/config.example.toml config.toml
 # dans config.toml : token_file = "<chemin absolu du jeton>", journal = "./journal.sqlite",
-#   [manual] file = "./manual.json"
+#   [manual] file = "./manual.json" ; sans compteurs Zélec, l'excédent reste inconnu et le soleil ne chauffe pas
 uv run domotic --config config.toml --once     # un cycle ; sans --once : en continu
 sqlite3 journal.sqlite "select ts_utc, pv_w, tempo, on_wanted, reason, error from tick order by ts_utc desc limit 10"
 ```
@@ -89,7 +89,8 @@ Le contrôleur n'utilise que la bibliothèque standard de Python.
 |---|---|
 | `main.py` | Boucle principale : mesurer, décider, commander, journaliser |
 | `water_heater.py` | Décision : temps de chauffe, heures creuses, seuils selon les prix, durées minimales, Tempo, sûretés |
-| `enphase.py` | Production lue sur la passerelle Enphase |
+| `surplus.py` | Excédent mesuré par les compteurs Zélec, ballon déduit |
+| `enphase.py` | Production lue sur la passerelle Enphase (affichage) |
 | `tempo.py` | Couleur Tempo du jour, décompte de la saison |
 | `ntp.py` | Contrôle de l'heure auprès d'un serveur NTP |
 | `manual.py` | Marche ou arrêt forcé, demandé par l'interface web |
@@ -97,8 +98,8 @@ Le contrôleur n'utilise que la bibliothèque standard de Python.
 | `journal.py` | Journal SQLite des mesures et décisions |
 | `config.py` | Chargement de la configuration TOML |
 | `web/` | Interface web (programme séparé) |
-| `zelec.py` | Compteurs Zélec par impulsions, un relevé par minute (programme séparé, mesure seulement) |
-| `estimate.py` | Puissance du ballon et temps de chauffe effectif d'après les compteurs, prévisions de 6h (affichage seulement) |
+| `zelec.py` | Compteurs Zélec par impulsions, un relevé par minute (programme séparé, lu par le contrôleur) |
+| `estimate.py` | Puissance du ballon et temps de chauffe effectif d'après les compteurs, prévisions de 6h (le contrôleur n'en lit que la puissance du ballon) |
 | `backup.py` | Sauvegarde quotidienne des bases, envoyée chiffrée par rclone (programme séparé) |
 
 ## Avertissement

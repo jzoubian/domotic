@@ -185,8 +185,9 @@ On fait la bascule quand le Smartbee est retiré.
 
 ## 7. Logiciel
 
-Deux programmes, séparés du contrôleur. Ils **mesurent seulement** : leur arrêt
-ne change rien à la chauffe.
+Deux programmes, séparés du contrôleur, qui lit leurs bases. Si `domotic-zelec`
+s'arrête, **il n'y a plus de chauffe solaire** ; celle de nuit continue. Sans
+`domotic-estimate`, le contrôleur garde la dernière puissance du ballon connue.
 
 | Programme | Rôle | Lancement |
 |---|---|---|
@@ -232,7 +233,7 @@ recalcule les 30 derniers jours et la prévision du jour, sans doublon.
 | 2 | Compter les clignotements de la LED du compteur pendant 1 min | Même nombre d'impulsions que le programme |
 | 3 | Après 24 h, comparer l'écart d'index affiché sur le compteur | Écart d'index = somme des kWh enregistrés sur la période |
 | 4 | Panneaux en production | Compteur « production » proche de la valeur Enphase. Attention : l'Envoy est en retard de 15 min au plus |
-| 5 | Milieu de journée, production supérieure à la consommation | « consommation » ne varie pas quand la production varie. Sinon ce compteur est sur l'arrivée et voit les échanges avec le réseau : la chauffe solaire estimée serait fausse |
+| 5 | Milieu de journée, production supérieure à la consommation | « consommation » ne varie pas quand la production varie. Sinon ce compteur est sur l'arrivée et voit les échanges avec le réseau : l'excédent serait faux. **Validé le 2027-01-02** sur les relevés du 30/12 au 02/01 : la consommation change de −0,03 ± 0,08 W quand la production change de 1 W (−1 attendu sur l'arrivée) |
 | 6 | Nuit | Compteur « production » qui tombe vers 0 W |
 | 7 | 24 h de fonctionnement | `rejetées` = 0, sinon il y a des parasites : ajouter le condensateur ou éloigner le câble |
 
@@ -255,4 +256,4 @@ recalcule les 30 derniers jours et la prévision du jour, sans doublon.
 - Une sortie S0 ne donne pas le sens du courant. Chaque compteur mesure ce que
   son câblage lui fait voir : le test 5 du §8 dit si « consommation » est bien
   celle de la maison.
-- Les prévisions sont affichées, pas appliquées (PLAN §9, point 2).
+- Le temps de chauffe prévu est affiché, pas appliqué (PLAN §9, point 2).

@@ -23,13 +23,14 @@ white_days_at_count = 18                   # jours
 red_days_at_count = 4                      # jours
 
 [prices]
-# Prix d'achat en centimes d'euro TTC par kWh, relevés le 2026-12-20. La vente n'est pas comptée.
+# Prix d'achat en centimes d'euro TTC par kWh, relevés le 2026-12-20.
 blue_offpeak = 13.56
 blue_peak = 16.54
 white_offpeak = 15.36
 white_peak = 19.21
 red_offpeak = 16.15
 red_peak = 72.95
+resale = 10.00              # rachat du surplus injecté, centimes d'euro par kWh ; 0 s'il n'est pas vendu
 
 [ntp]
 # Contrôle de l'heure. Heure non vérifiée : heures pleines supposées, Shelly ouvert.
@@ -48,20 +49,27 @@ channel = 0
 watchdog_s = 300                           # le Shelly se rouvre seul s'il n'est pas relancé
 
 [water_heater]
-# Seuils de production calculés d'après les prix (PLAN §7) :
-#   arrêt = house_load_w + heater_power_w x (1 - prix HC / prix HP) ; marche = arrêt + hysteresis_w
-heater_power_w = 3000      # W, à confirmer sur la plaque du ballon
-house_load_w = 300         # W, reste de la maison : HYPOTHÈSE, à mesurer avec les compteurs Zélec
+# Seuils d'excédent (production - maison) calculés d'après les prix (PLAN §7) :
+#   arrêt = ballon x (HP - HC) / (HP - rachat) ; marche = arrêt + hysteresis_w
+heater_power_w = 3000      # W, utilisé tant que les compteurs n'ont pas mesuré le ballon
 hysteresis_w = 400         # W
 offpeak_ranges = ["22:00-06:00"]  # heures creuses, heure locale
 offpeak_margin_min = 10    # minutes retirées au début et à la fin ; au moins watchdog_s
 heating_target_min = 180   # minutes de chauffe voulues par jour, soleil compris ; arrête la chauffe solaire, les heures creuses complètent
 heating_day_start = "06:00"       # heure locale de remise à zéro du temps de chauffe cumulé
-change_interval_min = 15   # minutes : durée minimale en marche, à l'arrêt, et de confirmation de la production
-max_report_age_min = 20    # minutes ; l'Envoy Standard remonte environ toutes les 15 min
+change_interval_min = 15   # minutes : durée minimale en marche, à l'arrêt
+max_report_age_min = 20    # minutes ; au-delà, production Enlighten affichée comme périmée (sans effet sur la chauffe)
 window_start = "09:00"
 window_end = "17:00"
 unknown_tempo_is_red_months = [11, 12, 1, 2, 3]
+
+[surplus]
+# Excédent mesuré par les compteurs Zélec (docs/branchement-zelec.md). Inconnu : pas de chauffe solaire.
+meter_store = "/var/lib/domotic/zelec.sqlite"        # relevés écrits par domotic-zelec
+estimate_store = "/var/lib/domotic/estimate.sqlite"  # puissance du ballon, écrite par domotic-estimate
+window_min = 15            # minutes sur lesquelles l'excédent est moyenné
+min_coverage = 0.75        # part de la fenêtre que les relevés doivent couvrir ; une manœuvre du Shelly en retire 1 à 2 min
+max_age_min = 5            # minutes sans relevé avant de déclarer l'excédent inconnu
 
 [run]
 dry_run = true             # true : décide et journalise sans commander le Shelly

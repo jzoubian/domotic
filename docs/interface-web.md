@@ -14,8 +14,7 @@ son arrêt ne change rien à la chauffe.
   l'Envoy, ni l'API Tempo, ni le Shelly. La page s'actualise chaque minute.
 - **Modification** : écrite dans le `config.toml` du contrôleur, après les mêmes
   contrôles que lui. Il l'applique au cycle suivant (une minute au plus). Il
-  ouvre alors le Shelly et repart à zéro : durée minimale d'arrêt, puis
-  confirmation de la production.
+  ouvre alors le Shelly et attend la durée minimale d'arrêt avant une chauffe solaire.
 - **Code à 6 chiffres** : demandé à chaque enregistrement, jamais pour consulter.
   Après 5 codes faux de suite, les modifications sont bloquées 5 minutes
   (réglable dans `web.toml`).
@@ -24,9 +23,9 @@ son arrêt ne change rien à la chauffe.
 |---|---|---|
 | Accueil | Décision en cours, temps de chauffe cumulé, état du serveur NTP, résumé des autres panneaux, dernière [sauvegarde](sauvegarde.md) si `backup_status` est renseigné dans `web.toml` | — |
 | Chauffe-eau | Décision, temps de chauffe cumulé depuis 6h, début prévu du complément de nuit, commande manuelle en cours, état du serveur NTP, réglages ; prévisions de l'excédent minimal et du temps de chauffe, avec leur historique | `heating_target_min`, marche forcée, arrêt forcé, retour en automatique |
-| Suivi (`/suivi`, ex-Enlighten) | Production Enlighten, production et consommation des compteurs Zélec, excédent mesuré et excédent minimal, courbes du jour avec la production à partir de laquelle chauffer est rentable (pas le seuil du contrôleur), micro-onduleurs, échéance du jeton, dernière erreur | `max_report_age_min` |
+| Suivi (`/suivi`, ex-Enlighten) | Production Enlighten, production et consommation des compteurs Zélec, excédent mesuré et excédent minimal appliqués par le contrôleur, courbes du jour avec la production à partir de laquelle chauffer est rentable, micro-onduleurs, échéance du jeton, dernière erreur | `max_report_age_min` |
 | Tempo | Couleurs du jour et du lendemain, jours blancs et rouges passés dans la saison, jours précédents, dernière erreur | `retry_s`, `unknown_tempo_is_red_months` |
-| Tarifs | Prix d'achat par couleur, production à partir de laquelle la chauffe est rentable | Les six prix |
+| Tarifs | Prix d'achat par couleur, prix de rachat du surplus, excédent à partir duquel la chauffe est rentable | Les six prix d'achat et le prix de rachat |
 
 **Marche et arrêt forcés.** L'interface écrit un fichier (`[manual] file`) que le
 contrôleur relit à chaque cycle : effet en une minute au plus. La marche forcée

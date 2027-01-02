@@ -1,7 +1,7 @@
 """Décision de chauffe du ballon d'eau chaude.
 
 Physique du système : le Shelly commande seul la bobine du contacteur triphasé
-du ballon. Il ferme en journée quand la production photovoltaïque rend la chauffe
+du ballon. Il ferme en journée quand l'excédent solaire mesuré rend la chauffe
 moins chère que la nuit suivante. Les heures creuses complètent ce qui manque
 pour atteindre le temps de chauffe voulu, le plus tard possible : l'eau est
 chaude le matin et refroidit moins longtemps. Une fois ce temps atteint, la
@@ -12,9 +12,9 @@ Le thermostat du ballon coupe de lui-même quand l'eau est chaude ; ce module
 n'a donc pas besoin de connaître la température.
 
 Coût de la chauffe en journée : la maison consomme d'abord la production, le
-ballon prend le reste et complète au réseau. La chauffe vaut le coup si
-    (ballon - (production - maison)) x prix HP < ballon x prix HC.
-La vente du surplus n'est pas comptée : on cherche à consommer sa production.
+ballon prend l'excédent, qui n'est alors plus vendu, et complète au réseau. La
+chauffe vaut le coup si
+    (ballon - excédent) x prix HP + excédent x rachat < ballon x prix HC.
 
 Règle de sûreté : toute incertitude (heure non vérifiée, mesure absente ou
 périmée, couleur Tempo inconnue en période Tempo) ouvre le Shelly, et aucune
@@ -27,6 +27,7 @@ Ce module est pur : pas d'entrée-sortie, l'heure est fournie par l'appelant
 
 from __future__ import annotations
 
+import math
 from dataclasses import dataclass
 from datetime import datetime, time, timedelta, timezone
 from enum import Enum
@@ -44,10 +45,25 @@ class Tempo(Enum):
 
 @dataclass(frozen=True)
 class PvReading:
-    """Production photovoltaïque telle que remontée par l'Envoy."""
+    """Production photovoltaïque telle que remontée par l'Envoy ; affichage seulement."""
 
     watts: float
     report_time: datetime  # UTC : dernière remontée d'un micro-onduleur
+
+
+@dataclass(frozen=True)
+class Surplus:
+    """Bilan mesuré par les compteurs, moyenné sur `surplus_window`."""
+
+    production_w: float
+    house_w: float  # consommation sans le ballon
+    heater_power_w: float  # puissance du ballon retenue pour le calcul
+    until: datetime  # UTC : fin du dernier relevé
+
+    @property
+    def watts(self) -> float:
+        """Négatif si la maison achète."""
+        return self.production_w - self.house_w
 
 
 @dataclass(frozen=True)
@@ -84,16 +100,16 @@ def _minutes(t: time) -> float:
 
 @dataclass(frozen=True)
 class Params:
-    heater_power_w: float
-    house_load_w: float  # consommation supposée du reste de la maison
-    hysteresis_w: float  # écart entre seuil de marche et seuil d'arrêt
+    heater_power_w: float  # réglage, tant que les compteurs ne l'ont pas mesurée
+    hysteresis_w: float  # excédent demandé au-delà du minimum pour démarrer
     prices: dict[Tempo, Tariff]  # bleu, blanc, rouge
+    resale: float  # prix de rachat du surplus, en centimes d'euro par kWh
     offpeak: tuple[OffPeakRange, ...]
     offpeak_margin: timedelta  # retirée au début et à la fin de chaque plage
     heating_target: timedelta  # temps de chauffe voulu par journée de chauffe
     heating_day_start: time  # heure locale de remise à zéro du cumul
-    change_interval: timedelta  # entre deux changements d'état, et pour confirmer la production
-    max_report_age: timedelta
+    change_interval: timedelta  # entre deux changements d'état
+    max_report_age: timedelta  # remontée Enphase, affichage seulement
     window_start: time  # heure locale
     window_end: time  # heure locale
     unknown_tempo_is_red_months: frozenset[int]
@@ -102,8 +118,10 @@ class Params:
     def __post_init__(self) -> None:
         if not self.hysteresis_w > 0:
             raise ValueError("hysteresis_w doit être > 0")
-        if not (self.heater_power_w > 0 and self.house_load_w >= 0):
-            raise ValueError("heater_power_w doit être > 0 et house_load_w >= 0")
+        if not self.heater_power_w > 0:
+            raise ValueError("heater_power_w doit être > 0")
+        if not self.resale >= 0:
+            raise ValueError("le prix de rachat doit être >= 0")
         for r in self.offpeak:
             if r.minutes <= 2 * self._margin_min:
                 raise ValueError("plage d'heures creuses plus courte que ses marges")
@@ -160,16 +178,16 @@ class Params:
     def _utc(self, day, local: time) -> datetime:
         return datetime.combine(day, local, self.timezone).astimezone(timezone.utc)
 
-    def off_threshold_w(self, tempo: Tempo) -> float:
-        """Production à partir de laquelle chauffer coûte moins cher qu'en heures creuses."""
+    def required_surplus_w(self, tempo: Tempo, heater_power_w: float) -> float:
+        """Excédent à partir duquel chauffer coûte moins cher qu'en heures creuses ; infini si jamais."""
         if tempo is Tempo.UNKNOWN:  # hors période rouge : le plus exigeant des deux
-            return max(self.off_threshold_w(Tempo.BLUE), self.off_threshold_w(Tempo.WHITE))
+            return max(self.required_surplus_w(t, heater_power_w) for t in (Tempo.BLUE, Tempo.WHITE))
         price = self.prices[tempo]
-        solar_share = max(0.0, 1 - price.offpeak / price.peak)
-        return self.house_load_w + self.heater_power_w * solar_share
-
-    def on_threshold_w(self, tempo: Tempo) -> float:
-        return self.off_threshold_w(tempo) + self.hysteresis_w
+        if self.resale >= price.offpeak:
+            return math.inf  # vendre le surplus et chauffer la nuit rapporte toujours plus
+        if price.peak <= price.offpeak:
+            return 0.0
+        return heater_power_w * (price.peak - price.offpeak) / (price.peak - self.resale)
 
     def is_red(self, tempo: Tempo, local: datetime) -> bool:
         return tempo is Tempo.RED or (tempo is Tempo.UNKNOWN and local.month in self.unknown_tempo_is_red_months)
@@ -196,24 +214,22 @@ class WaterHeaterController:
         # La durée minimale d'arrêt s'applique dès le démarrage.
         self.since = now
         self._night = False  # chauffe en heures creuses commencée
-        self._solar = False  # la marche en cours vient-elle de la production ?
-        self._above_since: datetime | None = None  # heure de remontée, pas de lecture
+        self._solar = False  # la marche en cours vient-elle du soleil ?
 
-    def step(self, now: datetime, pv: PvReading | None, tempo: Tempo, *,
+    def step(self, now: datetime, surplus: Surplus | None, tempo: Tempo, *,
              clock_ok: bool, heated: timedelta, manual: Manual | None = None) -> Decision:
         """`heated` : temps de chauffe déjà cumulé depuis le début de la journée de chauffe."""
         _require_utc(now)
         self._night = self._night_due(now, heated)
         decision = self._without_sun(now, clock_ok, manual)
         if decision is not None:
-            self._above_since = None
             self._solar = False
             return decision
         if self.on and not self._solar:
             # Fin des heures creuses ou d'une chauffe forcée : la durée minimale de
             # marche ne protège que la chauffe solaire.
             self._set(False, now, "")
-        decision = self._sun(now, pv, tempo, heated)
+        decision = self._sun(now, surplus, tempo, heated)
         self._solar = decision.on
         return decision
 
@@ -226,7 +242,7 @@ class WaterHeaterController:
         return start is not None and (self._night or now >= start)
 
     def _without_sun(self, now: datetime, clock_ok: bool, manual: Manual | None) -> Decision | None:
-        """Décisions qui ne dépendent pas de la production ; None si c'est au soleil de décider."""
+        """Décisions qui ne dépendent pas de l'excédent ; None si c'est au soleil de décider."""
         if manual is not None:
             return self._set(manual.on, now, "chauffe forcée" if manual.on else "arrêt forcé")
         if not clock_ok:
@@ -235,38 +251,29 @@ class WaterHeaterController:
             return self._set(True, now, "heures creuses")
         return None
 
-    def _sun(self, now: datetime, pv: PvReading | None, tempo: Tempo, heated: timedelta) -> Decision:
-        blocked = self._blocking_reason(now, pv, tempo, heated)
+    def _sun(self, now: datetime, surplus: Surplus | None, tempo: Tempo, heated: timedelta) -> Decision:
+        blocked = self._blocking_reason(now, surplus, tempo, heated)
         if blocked is not None:
-            self._above_since = None
             return self._set(False, now, blocked)
-        assert pv is not None  # garanti par _blocking_reason
+        assert surplus is not None  # garanti par _blocking_reason
 
         p = self.params
-        if pv.watts >= p.on_threshold_w(tempo):
-            if self._above_since is None:
-                self._above_since = pv.report_time
-        else:
-            self._above_since = None
-
+        required = p.required_surplus_w(tempo, surplus.heater_power_w)
+        settled = now - self.since >= p.change_interval
         if self.on:
-            if pv.watts < p.off_threshold_w(tempo):
-                if now - self.since >= p.change_interval:
-                    return self._set(False, now, f"production {pv.watts:.0f} W sous le seuil d'arrêt")
-                return Decision(True, "production basse, durée minimale de marche non atteinte")
-            return Decision(True, "production suffisante")
-
-        if self._above_since is None:
-            return Decision(False, "production insuffisante")
-        # Mesurée entre remontées : l'Envoy ne se met à jour que toutes les 15 min
-        # environ, et relire la même valeur ne confirme rien.
-        if pv.report_time - self._above_since < p.change_interval:
-            return Decision(False, "production au-dessus du seuil, en attente de confirmation")
-        if now - self.since < p.change_interval:
+            if surplus.watts >= required:
+                return Decision(True, "excédent suffisant")
+            if not settled:
+                return Decision(True, "excédent bas, durée minimale de marche non atteinte")
+            return self._set(False, now, f"excédent {surplus.watts:.0f} W sous le minimum")
+        # L'excédent est déjà une moyenne sur `surplus_window` : pas d'autre confirmation.
+        if surplus.watts < required + p.hysteresis_w:
+            return Decision(False, "excédent insuffisant")
+        if not settled:
             return Decision(False, "durée minimale d'arrêt non atteinte")
-        return self._set(True, now, f"production {pv.watts:.0f} W confirmée au-dessus du seuil")
+        return self._set(True, now, f"excédent {surplus.watts:.0f} W au-dessus du seuil de marche")
 
-    def _blocking_reason(self, now: datetime, pv: PvReading | None, tempo: Tempo, heated: timedelta) -> str | None:
+    def _blocking_reason(self, now: datetime, surplus: Surplus | None, tempo: Tempo, heated: timedelta) -> str | None:
         p = self.params
         local = now.astimezone(p.timezone)
         if not (p.window_start <= local.time() < p.window_end):
@@ -277,10 +284,8 @@ class WaterHeaterController:
             return "couleur Tempo inconnue en période Tempo"
         if heated >= p.heating_target:
             return "temps de chauffe atteint"
-        if pv is None:
-            return "production indisponible"
-        if now - pv.report_time > p.max_report_age:
-            return "donnée Enphase périmée"
+        if surplus is None:
+            return "excédent inconnu (compteurs)"
         return None
 
     def _set(self, on: bool, now: datetime, reason: str) -> Decision:

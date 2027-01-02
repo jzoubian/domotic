@@ -15,16 +15,11 @@ Une journée de chauffe (de 6h à 6h) donne ainsi le temps de chauffe effectif,
 soleil et nuit. Si le thermostat n'a pas coupé avant la dernière ouverture du
 Shelly, le ballon aurait pu chauffer plus : ce temps est un minimum.
 
-La prévision du jour est la moyenne des dernières mesures valides. Elle est
-enregistrée pour l'affichage : le contrôleur ne la lit pas.
+La prévision du jour est la moyenne des dernières mesures valides. Le contrôleur
+en lit la puissance du ballon (`surplus.py`) ; le temps de chauffe prévu n'est
+qu'affiché.
 
-Le seuil solaire porte sur l'excédent, production moins maison : au-dessus de
-`required_surplus_w`, chauffer coûte moins cher qu'en heures creuses. `balance`
-mesure cet excédent ; pendant la chauffe, la puissance du ballon est retirée de
-la consommation, sinon la chauffe effacerait l'excédent qui la justifie.
-
-`measure_day`, `predict`, `house_load` et `balance` sont pures ; `run` lit et
-écrit les bases.
+`measure_day` et `predict` sont pures ; `run` lit et écrit les bases.
 """
 
 from __future__ import annotations
@@ -35,7 +30,7 @@ import sqlite3
 import statistics
 import tomllib
 from contextlib import closing
-from dataclasses import dataclass, replace
+from dataclasses import dataclass
 from datetime import date, datetime, timedelta, timezone
 from pathlib import Path
 
@@ -66,7 +61,6 @@ class EstimateConfig:
     min_night_heating: timedelta
     average_count: int
     max_age_days: int
-    surplus_window: timedelta
 
 
 def load_config(path: Path) -> EstimateConfig:
@@ -84,10 +78,7 @@ def load_config(path: Path) -> EstimateConfig:
         min_night_heating=timedelta(minutes=raw["min_night_heating_min"]),
         average_count=int(raw["average_count"]),
         max_age_days=int(raw["max_age_days"]),
-        surplus_window=timedelta(minutes=raw["surplus_window_min"]),
     )
-    if not cfg.surplus_window > timedelta(0):
-        raise ValueError("estimate : surplus_window_min doit être > 0")
     if not (0 < cfg.min_coverage <= 1 and cfg.average_count >= 1 and cfg.max_age_days >= 1):
         raise ValueError("estimate : min_coverage entre 0 et 1, average_count et max_age_days au moins 1")
     return cfg
@@ -217,57 +208,6 @@ def predict(day: date, measured: list[HeatingDay], cfg: EstimateConfig) -> Predi
     )
 
 
-def required_surplus_w(heater_power_w: float, heater: Params, tempo: Tempo) -> float:
-    """Excédent à partir duquel chauffer coûte moins cher qu'en heures creuses.
-
-    C'est la formule du contrôleur, sans la maison : l'excédent l'a déjà déduite.
-    """
-    return replace(heater, heater_power_w=heater_power_w, house_load_w=0).off_threshold_w(tempo)
-
-
-# --- Excédent mesuré --------------------------------------------------------
-
-
-@dataclass(frozen=True)
-class Balance:
-    """Moyennes sur `surplus_window`."""
-
-    house_w: float  # consommation sans le ballon
-    surplus_w: float  # production moins maison ; négatif si la maison achète
-
-
-def house_load(load: list[Sample], closed: list[Period], heater_power_w: float, heater: Params,
-               cfg: EstimateConfig) -> list[Sample]:
-    """Consommation sans le ballon. Les relevés à cheval sur une manœuvre du Shelly sont écartés."""
-    alone = _alone(load, closed)
-    out = list(alone)
-    house: list[float] = []
-    for start, end in closed:
-        house = _before(alone, start, cfg) or house
-        if not house:
-            continue  # niveau de la maison inconnu : on ne sait pas si le ballon chauffe
-        inside = [s for s in load if start <= s.start and s.end <= end]
-        out += [replace(s, wh=s.wh - heater_power_w * s.duration_s / 3600) if on else s
-                for s, on in zip(inside, _heating(inside, _midmean(house), heater))]
-    return sorted(out, key=lambda s: s.start)
-
-
-def balance(house: list[Sample], production: list[Sample], until: datetime, cfg: EstimateConfig) -> Balance | None:
-    """Bilan sur la fenêtre qui finit à `until` ; None si les relevés ne la couvrent pas assez."""
-
-    def mean_w(samples: list[Sample]) -> float | None:
-        inside = [s for s in samples if until - cfg.surplus_window <= s.start and s.end <= until]
-        seconds = sum(s.duration_s for s in inside)
-        if seconds < cfg.min_coverage * cfg.surplus_window.total_seconds():
-            return None
-        return 3600 * sum(s.wh for s in inside) / seconds
-
-    house_w, production_w = mean_w(house), mean_w(production)
-    if not house_w or production_w is None:  # maison à 0 W : compteur muet, l'excédent serait faux
-        return None
-    return Balance(house_w, production_w - house_w)
-
-
 # --- Bases de données -------------------------------------------------------
 
 _SCHEMA = """
@@ -335,7 +275,7 @@ def run(cfg: EstimateConfig, now: datetime) -> Prediction:
 def _save(cfg: EstimateConfig, ctrl: config.Config, now: datetime, measured: list[HeatingDay], p: Prediction) -> None:
     cfg.store.parent.mkdir(parents=True, exist_ok=True)
     stamp = (now.isoformat(), cfg.hash, ctrl.hash)
-    required = [None if p.heater_power_w is None else required_surplus_w(p.heater_power_w, ctrl.heater, tempo)
+    required = [None if p.heater_power_w is None else ctrl.heater.required_surplus_w(tempo, p.heater_power_w)
                 for tempo in (Tempo.BLUE, Tempo.WHITE)]
     with closing(sqlite3.connect(cfg.store)) as db:
         db.executescript(_SCHEMA)
@@ -355,7 +295,7 @@ def _save(cfg: EstimateConfig, ctrl: config.Config, now: datetime, measured: lis
 
 
 def main() -> None:
-    ap = argparse.ArgumentParser(description="Estimation quotidienne du chauffe-eau (n'agit pas sur le contrôleur)")
+    ap = argparse.ArgumentParser(description="Estimation quotidienne du chauffe-eau (puissance du ballon, temps de chauffe)")
     ap.add_argument("--config", type=Path, default=Path("/etc/domotic/zelec.toml"))
     args = ap.parse_args()
     logging.basicConfig(level=logging.INFO, format="%(levelname)s %(name)s: %(message)s")

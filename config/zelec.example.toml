@@ -1,6 +1,6 @@
 # Compteurs Zélec EM380PU et estimation du chauffe-eau. Copier en
 # /etc/domotic/zelec.toml et adapter. Câblage : docs/branchement-zelec.md
-# Mesure seulement : rien ici ne commande le chauffe-eau.
+# Ces programmes mesurent seulement ; le contrôleur lit leurs bases pour décider de la chauffe solaire.
 
 [zelec]
 chip = "/dev/gpiochip0"    # Raspberry Pi 3
@@ -30,7 +30,7 @@ max_power_w = 4000
 
 [estimate]
 # Chaque jour à 6h : mesure de la chauffe écoulée, prévision de l'excédent minimal
-# et du temps de chauffe (PLAN §7). Affichage seulement, le contrôleur ne la lit pas.
+# et du temps de chauffe (PLAN §7). Le contrôleur n'en lit que la puissance du ballon.
 controller_config = "/etc/domotic/controller/config.toml"  # prix, heures creuses, journal
 store = "/var/lib/domotic/estimate.sqlite"
 house_window_min = 60      # minutes avant la fermeture du Shelly où l'on mesure la maison seule
@@ -39,4 +39,3 @@ min_coverage = 0.8         # part de la chauffe que les relevés doivent couvrir
 min_night_heating_min = 15 # minutes de chauffe de nuit pour en tirer la puissance du ballon
 average_count = 5          # dernières mesures valides moyennées
 max_age_days = 30          # jours ; mesures plus anciennes ignorées
-surplus_window_min = 15    # minutes sur lesquelles l'excédent (production - maison) est moyenné

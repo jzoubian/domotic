@@ -18,7 +18,7 @@ Le chauffage solaire est **un bonus**. Ce qui compte en premier, c'est la chauff
 | Élément | Constat | Décision |
 |---|---|---|
 | Panneaux DualSun, 8 × IQ7A | Ne dépendent pas de Monabee | Conserver |
-| Enphase IQ Gateway (192.168.1.249), modèle **Envoy-S-Standard-EU**, firmware **D8.2.4264** | API locale en HTTPS avec un jeton Enlighten (obligatoire depuis le firmware 7). Version Standard : sans tores de mesure, elle ne connaît que la production, telle que la remontent les micro-onduleurs, **rafraîchie environ toutes les 15 min** (relevé du 2026-12-20) | Conserver, c'est la source de la production |
+| Enphase IQ Gateway (192.168.1.249), modèle **Envoy-S-Standard-EU**, firmware **D8.2.4264** | API locale en HTTPS avec un jeton Enlighten (obligatoire depuis le firmware 7). Version Standard : sans tores de mesure, elle ne connaît que la production, telle que la remontent les micro-onduleurs, **rafraîchie environ toutes les 15 min** (relevé du 2026-12-20) | Conserver ; affichage et contrôle de la production (source de la décision jusqu'au 2027-01-02) |
 | BeeNet V2.3 (192.168.1.115) | Aucun port ouvert ; XMEGA + W5200 ; fonctionne uniquement comme client du cloud | Débrancher et ranger |
 | Smartbee V1.5 | XMEGA + ADE7953 + 2 relais, sans documentation. **Il commande la bobine 230 V du contacteur** : fil noir sur A1, fil gris sur A2, tous deux reliés au Smartbee (relevé du 2026-12-20). Débranché le 2026-12-20 | Ranger (rétro-ingénierie éventuelle plus tard) |
 | 2 × Zélec EM380PU | Sorties à impulsions S0 (optocoupleur interne, libre de potentiel : déjà isolées du 230 V), aujourd'hui câblées sur le Smartbee. 1000 imp/kWh, fil rouge SO+, fil noir SO− sur les deux | Conserver ; à exploiter en v2 (câblage : [docs/branchement-zelec.md](docs/branchement-zelec.md)) |
@@ -40,7 +40,8 @@ Le Shelly commande seul la bobine du contacteur, la nuit comme le jour.
 ```mermaid
 flowchart LR
     ntp["Serveur NTP"] -- "contrôle de l'heure" --> ctrl
-    envoy["Enphase IQ Gateway"] -- "production<br>(HTTPS local + jeton)" --> ctrl
+    zelec["Compteurs Zélec<br>(impulsions S0)"] -- "production et consommation,<br>un relevé par minute" --> ctrl
+    envoy["Enphase IQ Gateway"] -- "production, affichage<br>(HTTPS local + jeton)" --> ctrl
     tempo["Couleur Tempo<br>(API RTE ou service public)"] --> ctrl
     ctrl["Contrôleur Python<br>(Raspberry Pi 3, service systemd)"] -- "mesures, décisions,<br>paramètres" --> journal[("Journal SQLite")]
     ctrl -- "HTTP local (RPC)" --> shelly
@@ -50,7 +51,7 @@ flowchart LR
 ```
 
 - **Nuit** : en fin d'heures creuses (22h–6h, moins une marge), le contrôleur ferme le Shelly le temps de compléter la chauffe du jour (§7).
-- **Jour** : il le ferme quand la production solaire est suffisante.
+- **Jour** : il le ferme quand l'excédent solaire (production moins maison) est suffisant.
 
 **Pas d'horloge modulaire (décision du 2026-12-20).** La liaison heures creuses du Linky (C1-C2) est introuvable, et on renonce à une horloge en parallèle du Shelly. En contrepartie, **l'eau chaude n'est plus garantie hors logiciel** :
 
@@ -108,14 +109,15 @@ Durée estimée : environ 1 h, **hors tension**.
 - Un programme Python simple (projet `uv`, dépendances fixées), lancé comme **service systemd** sur le Pi 3.
 - Une boucle toutes les 60 s : **mesurer, décider, commander, journaliser**.
 - Les paramètres (seuils, plages horaires, adresses IP) sont dans un fichier de configuration versionné. Chaque ligne du journal est enregistrée avec la version des paramètres utilisés.
-- **En cas de doute, le contrôleur ouvre le Shelly.** S'il ne peut pas vérifier l'heure, il ne chauffe plus du tout. S'il ne peut pas lire l'Enphase ou connaître la couleur Tempo, il renonce seulement à la chauffe solaire. Seule la marche forcée passe outre.
+- **En cas de doute, le contrôleur ouvre le Shelly.** S'il ne peut pas vérifier l'heure, il ne chauffe plus du tout. S'il ne peut pas lire les compteurs Zélec ou connaître la couleur Tempo, il renonce seulement à la chauffe solaire. Seule la marche forcée passe outre.
 - **Chien de garde :** chaque commande de fermeture est envoyée avec une minuterie de réouverture automatique (`Switch.Set?id=0&on=true&toggle_after=300`), renouvelée à chaque passage de la boucle. Si le contrôleur s'arrête, le Shelly se rouvre seul au bout de 5 minutes.
 
 ### Entrées et sortie
 
 | Fonction | Interface |
 |---|---|
-| Production photovoltaïque `P_pv` | `GET https://192.168.1.249/api/v1/production` avec l'en-tête `Authorization: Bearer <jeton>` (certificat auto-signé). La valeur n'est mise à jour qu'**environ toutes les 15 min** ; l'horodatage des remontées est disponible via `/api/v1/production/inverters` (`lastReportDate`). Le jeton propriétaire s'obtient sur `entrez.enphaseenergy.com`, avec le numéro de série de la passerelle (étiquette de la passerelle, application Enphase, ou balise `<sn>` de `https://<ip-envoy>/info`, lisible sans jeton) ; il est valable environ 1 an et doit être renouvelé |
+| Excédent : production moins maison | Compteurs Zélec, relevés d'une minute dans `zelec.sqlite` (`[surplus]`), moyennés sur 15 min |
+| Production vue par Enphase (affichage seulement) | `GET https://192.168.1.249/api/v1/production` avec l'en-tête `Authorization: Bearer <jeton>` (certificat auto-signé). La valeur n'est mise à jour qu'**environ toutes les 15 min** ; l'horodatage des remontées est disponible via `/api/v1/production/inverters` (`lastReportDate`). Le jeton propriétaire s'obtient sur `entrez.enphaseenergy.com`, avec le numéro de série de la passerelle (étiquette de la passerelle, application Enphase, ou balise `<sn>` de `https://<ip-envoy>/info`, lisible sans jeton) ; il est valable environ 1 an et doit être renouvelé |
 | Couleur Tempo `tempo` | API Tempo (RTE avec un compte gratuit, ou un service public). Si la couleur est inconnue entre novembre et mars, on considère que c'est un jour **rouge** |
 | Heure | Interrogation directe d'un serveur NTP (`[ntp]`) toutes les 15 min. L'heure est sûre si le serveur a répondu depuis moins de 30 min et si l'écart est inférieur à 30 s |
 | Commande manuelle | Fichier `manual.json` écrit par l'interface web : marche forcée (4 h au plus) ou arrêt forcé |
@@ -133,11 +135,11 @@ Dans l'ordre de priorité :
 | Heures creuses | Il manque du temps de chauffe, et il reste juste de quoi l'atteindre avant 5h50 (22h–6h moins une marge de 10 min de chaque côté), quelle que soit la couleur | Shelly fermé |
 | Jour rouge | Heures pleines d'un jour rouge, ou de couleur inconnue entre novembre et mars | Shelly ouvert |
 | Temps de chauffe atteint | Le cumul depuis 6h atteint `heating_target_min` | Shelly ouvert, même en plein soleil |
-| Marche solaire | `P_pv > seuil de marche` confirmée par des remontées Enphase espacées d'au moins 15 min, donc par **2 groupes de remontées**, entre 9h et 17h, et `tempo ≠ rouge` | Shelly fermé |
-| Arrêt solaire | `P_pv < seuil d'arrêt` sur 1 remontée (après 15 min de marche au moins), ou après 17h | Shelly ouvert |
-| Donnée périmée | Dernière remontée Enphase vieille de plus de 20 min | Shelly ouvert |
-| Anti-battement | Au moins 15 min entre deux changements, en marche comme à l'arrêt. Un seul paramètre, `change_interval_min`, qui sert aussi à la confirmation. Les arrêts de sûreté (défaut, donnée périmée, jour rouge, 17h) et l'arrêt au temps de chauffe atteint restent immédiats | — |
-| Défaut | Mesure ou couleur Tempo indisponible | Shelly ouvert |
+| Marche solaire | Excédent moyen sur 15 min ≥ minimum + hystérésis, entre 9h et 17h, et `tempo ≠ rouge` | Shelly fermé |
+| Arrêt solaire | Excédent moyen < minimum (après 15 min de marche au moins), ou après 17h | Shelly ouvert |
+| Excédent inconnu | Compteurs muets depuis 5 min, relevés incomplets, ou consommation nulle | Shelly ouvert |
+| Anti-battement | Au moins 15 min entre deux changements, en marche comme à l'arrêt (`change_interval_min`). Les arrêts de sûreté (défaut, excédent inconnu, jour rouge, 17h) et l'arrêt au temps de chauffe atteint restent immédiats | — |
+| Défaut | Couleur Tempo indisponible | Shelly ouvert |
 
 **Temps de chauffe (décision du 2026-12-20).** On veut 3 h de chauffe par jour (`heating_target_min`, modifiable dans l'interface), soleil compris. Le cumul repart de zéro à 6h. La nuit complète ce qui manque, le plus tard possible : sans soleil, de 2h50 à 5h50 ; après 2 h de soleil, de 4h50 à 5h50. Durée atteinte : plus de chauffe automatique avant 6h, ni la nuit ni au soleil.
 
@@ -148,19 +150,27 @@ Dans l'ordre de priorité :
 
 **Marge des heures creuses.** Elle couvre l'écart possible avec l'horloge du Linky. Elle est au moins égale au chien de garde : si le contrôleur s'arrête à 5h49, le Shelly se rouvre avant 6h.
 
-**Seuils solaires.** Ils découlent des prix d'achat (`[prices]`, modifiables dans l'interface). La maison consomme d'abord la production, le ballon prend le reste et complète au réseau. Chauffer en journée coûte moins cher qu'attendre la nuit si :
+**Seuils solaires (décision du 2027-01-02).** La maison consomme d'abord la production ; le ballon prend l'excédent, qui n'est alors plus vendu, et complète au réseau. Chauffer en journée coûte moins cher qu'attendre la nuit si :
 
-`seuil d'arrêt = maison + ballon × (1 − prix HC / prix HP)` et `seuil de marche = seuil d'arrêt + hystérésis`
+`(ballon − excédent) × HP + excédent × rachat < ballon × HC`
 
-| Jour | HC | HP | Seuil d'arrêt | Seuil de marche |
+d'où `excédent minimal = ballon × (HP − HC) / (HP − rachat)`. La chauffe démarre à l'excédent minimal plus l'hystérésis (400 W), et s'arrête en dessous du minimum.
+
+| Jour | HC | HP | Excédent minimal (arrêt) | Marche |
 |---|---|---|---|---|
-| Bleu | 13,56 | 16,54 | 841 W | 1241 W |
-| Blanc | 15,36 | 19,21 | 901 W | 1301 W |
+| Bleu | 13,56 | 16,54 | 1113 W | 1513 W |
+| Blanc | 15,36 | 19,21 | 1021 W | 1421 W |
 | Rouge | 16,15 | 72,95 | pas de chauffe en heures pleines | |
 
-Prix en centimes d'euro TTC par kWh, relevés le 2026-12-20. Ces seuils supposent un ballon de 3 kW, **une maison qui consomme 300 W (hypothèse, à remplacer par la mesure Zélec)** et 400 W d'hystérésis. La vente du surplus n'est pas comptée : le but est de consommer sa production.
+Prix en centimes d'euro par kWh : achat TTC relevé le 2026-12-20, rachat à 10,0. Exemple pour un ballon mesuré à 2442 W. Si le rachat atteint le prix des heures creuses, chauffer au soleil n'est jamais rentable.
 
-**Estimation par les compteurs Zélec (décision du 2026-12-30), sans effet sur la commande.** Le compteur de consommation voit la maison entière ; le journal dit quand le Shelly était fermé.
+- **Pourquoi ce changement.** L'ancien seuil portait sur la production Enphase, avec une maison supposée à 300 W et sans compter la vente. Le 31/12/2026, la maison consommait environ 1300 W : la chauffe solaire (4,8 kWh) a coûté environ 0,77 €, contre 0,65 € la nuit.
+- **Mesure.** Production et consommation viennent des compteurs Zélec, moyennées sur `window_min`. Cette moyenne remplace la confirmation par deux remontées Enphase. Shelly fermé, la puissance du ballon est retirée de la consommation, sauf si le relevé montre que le thermostat a coupé.
+- **Puissance du ballon.** Celle que mesure l'estimation de 6h ; à défaut, `heater_power_w`.
+- **Compteurs muets.** Plus de chauffe solaire, mais la nuit complète normalement. Pas de repli sur un seuil de production : il supposerait de nouveau la consommation de la maison.
+- **Conséquence.** Peu de chauffe solaire en hiver. Rejouée sur les relevés du 30/12 au 02/01, la règle n'aurait jamais chauffé au soleil (excédent maximal : 646 W).
+
+**Estimation par les compteurs Zélec (décision du 2026-12-30).** Le contrôleur n'utilise que la puissance du ballon. Le compteur de consommation voit la maison entière ; le journal dit quand le Shelly était fermé.
 
 | Grandeur | Méthode |
 |---|---|
@@ -172,15 +182,6 @@ Prix en centimes d'euro TTC par kWh, relevés le 2026-12-20. Ces seuils supposen
 
 Chaque jour à 6h, la prévision est la moyenne des 5 dernières mesures valides de moins de 30 jours. Des mesures plutôt que des jours : quand le soleil suffit, il n'y a pas de chauffe de nuit, donc pas de mesure de puissance ce jour-là.
 
-**Excédent (décision du 2026-12-30).** Le seuil prévu porte sur l'excédent, et non plus sur la production totale. Chauffer coûte moins cher qu'en heures creuses dès que :
-
-`production − maison ≥ ballon × (1 − prix HC / prix HP)`
-
-- `ballon` est la puissance mesurée la nuit. L'excédent minimal prévu à 6h ne dépend donc que d'elle et des prix : ni consommation supposée, ni hystérésis.
-- `production − maison` est mesuré en continu par les deux compteurs, moyenné sur `surplus_window_min`. Pendant la chauffe, la puissance du ballon est retirée de la consommation.
-
-Le contrôleur garde pour l'instant le seuil fixe du tableau, comparé à la production Enphase. Une fois les mesures validées, la chauffe solaire se déclenchera sur l'excédent. Restera alors à fixer l'hystérésis et la conduite à tenir si les compteurs se taisent.
-
 Un biais à connaître avant d'appliquer le temps de chauffe prévu : **il ne peut que baisser.** Si le Shelly s'ouvre avant la coupure du thermostat, on mesure la durée commandée et non le besoin ; la prévision est alors affichée « au moins ». Appliquée telle quelle, elle réduirait la chauffe jour après jour : il faudra une marge, ou des nuits menées jusqu'à la coupure.
 
 ### Tests du logiciel
@@ -190,7 +191,8 @@ Les tests portent sur la logique de décision, en lui fournissant des séries de
 - l'hystérésis et les durées minimales ;
 - le blocage automatique les jours rouges, et la marche forcée qui passe outre ;
 - le temps de chauffe cumulé, son complément en fin de nuit, l'arrêt solaire une fois atteint, les heures creuses et leurs marges, l'heure non vérifiée, les commandes manuelles ;
-- l'équilibre entre coût de jour et coût de nuit au seuil calculé ;
+- l'équilibre entre coût de jour et coût de nuit à l'excédent minimal, vente comprise ;
+- l'excédent mesuré avant, pendant et après la chauffe, et le refus d'une mesure douteuse ;
 - le passage en défaut quand une mesure ou la couleur Tempo manque ;
 - le comportement autour de 17h et des changements d'heure.
 
@@ -211,7 +213,7 @@ Les tests portent sur la logique de décision, en lui fournissant des séries de
 ## 9. Évolutions (v2 et suivantes, sans contrainte de date)
 
 1. **Shelly Pro 3EM** à l'arrivée. Il donne le surplus réel phase par phase. Il permet aussi de savoir si le ballon est plein : contacteur fermé mais pas de saut d'environ 3 kW, c'est que le thermostat a coupé.
-2. **Compteurs Zélec** : lire leurs impulsions sur les GPIO du Pi n°1, **en direct** (SO+ sur un GPIO avec une résistance de tirage vers 3,3 V, SO− à la masse). La sortie S0 du compteur est déjà un optocoupleur, il n'en faut pas un second. Module `zelec.py` (comptage et puissance testés) ; câblage dans [docs/branchement-zelec.md](docs/branchement-zelec.md). Un relevé par minute, dans une base séparée du journal. Un programme à part estime chaque jour le seuil solaire et le temps de chauffe (§7), affichés dans l'interface. Il reste à décider, après quelques semaines de mesures, si le contrôleur les applique.
+2. **Compteurs Zélec** : lire leurs impulsions sur les GPIO du Pi n°1, **en direct** (SO+ sur un GPIO avec une résistance de tirage vers 3,3 V, SO− à la masse). La sortie S0 du compteur est déjà un optocoupleur, il n'en faut pas un second. Module `zelec.py` (comptage et puissance testés) ; câblage dans [docs/branchement-zelec.md](docs/branchement-zelec.md). Un relevé par minute, dans une base séparée du journal. Un programme à part estime chaque jour le seuil solaire et le temps de chauffe (§7), affichés dans l'interface. Le contrôleur se déclenche sur l'excédent mesuré depuis la décision du 2027-01-02 (§7) ; il reste à décider s'il applique aussi le temps de chauffe prévu.
 3. **Interface web** : supervision et configuration, un panneau par sous-système. Prototype écrit, voir [docs/interface-web.md](docs/interface-web.md). Choix : programme séparé, qui ne communique avec le contrôleur que par le journal et le fichier de configuration ; consultation libre, code à 6 chiffres pour modifier ; réseau local ou VPN seulement. Les réglages du Shelly et `dry_run` n'y sont pas modifiables ; la marche et l'arrêt forcés passent par le contrôleur, qui garde ses sûretés.
 4. **Report de la chauffe de nuit** quand la prévision solaire du lendemain est bonne. Le contrôleur commandant déjà la nuit, aucun matériel de commande à ajouter ; la sonde de température devient alors utile.
 5. **Filtration de la piscine** : même schéma (Shelly + contacteur de la pompe), ajoutée comme une charge de plus au contrôleur.
@@ -227,10 +229,10 @@ Les tests portent sur la logique de décision, en lui fournissant des séries de
 
 ## 10. Questions ouvertes
 
-- [x] Revente du surplus : c'est un bonus, elle n'entre pas dans le calcul. Les seuils viennent des prix d'achat (§7).
+- [x] Revente du surplus : 10,0 cts/kWh, comptée dans le calcul depuis le 2027-01-02 (§7). Elle en était exclue auparavant.
 - [x] Liaison heures creuses entre le Linky et le tableau : non trouvée (2026-12-20).
 - [x] Horloge modulaire : non, la chauffe de nuit passe par le contrôleur (2026-12-20, §3).
-- [ ] Consommation de la maison sans le ballon (`house_load_w`) : 300 W supposés, à mesurer avec les compteurs Zélec.
+- [x] Consommation de la maison sans le ballon : mesurée en continu, `house_load_w` est supprimé (2027-01-02). Entre le 30/12 et le 02/01, de 9h à 17h : 750 à 1600 W en moyenne, et non 300 W.
 - [x] Le sélecteur du contacteur est-il défectueux ? Non : il fonctionne normalement depuis que le Smartbee est débranché (2026-12-20). Pas de remplacement à prévoir.
 - [x] Modèle et firmware de la passerelle : Envoy-S-Standard-EU, D8.2.4264.
 - [x] Accès Enlighten propriétaire et jeton local (`entrez.enphaseenergy.com`) : obtenus, jeton valable jusqu'au 2027-12-06.

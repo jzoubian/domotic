@@ -1,5 +1,5 @@
 [Unit]
-Description=Estimation quotidienne du chauffe-eau (n'agit pas sur le contrôleur)
+Description=Estimation quotidienne du chauffe-eau
 
 [Service]
 Type=oneshot

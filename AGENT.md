@@ -7,7 +7,7 @@ commentaires et les commits ; identifiants de code en anglais.
 
 ## Statut
 
-*Mis à jour le 2026-12-30. Échéance : arrêt de Monabee vers le 31/12/2026.*
+*Mis à jour le 2027-01-02. Échéance : arrêt de Monabee vers le 31/12/2026.*
 
 Cette section fait foi pour l'avancement ; le planning du PLAN (§5) est celui
 d'origine.
@@ -29,12 +29,14 @@ d'origine.
 - [ ] Tests de validation (PLAN §8)
 - [ ] Bascule définitive ; BeeNet et Smartbee rangés
 
-Ensuite (v2), compteurs Zélec sur le Pi n°1, en mesure seulement :
+Ensuite (v2), compteurs Zélec sur le Pi n°1 :
 
 - [x] Lecture, estimation du chauffe-eau et panneau Suivi : testés sur le portable, impulsions simulées
 - [x] Câblage et installation sur le Pi n°1 le 2026-12-30, impulsions reçues des deux compteurs ([docs/branchement-zelec.md](docs/branchement-zelec.md))
-- [ ] Validation du compteur « consommation » (même guide, §8, test 5)
-- [ ] Décision d'appliquer ou non les prévisions (PLAN §7)
+- [x] Validation du compteur « consommation » d'après les relevés (même guide, §8, test 5)
+- [x] Chauffe solaire déclenchée sur l'excédent mesuré, vente du surplus comptée (PLAN §7) : testée sur le portable
+- [ ] Les mêmes, installées sur le Pi n°1 ([docs/deploiement-pi.md](docs/deploiement-pi.md), §9)
+- [ ] Décision d'appliquer ou non le temps de chauffe prévu (PLAN §7)
 
 Sauvegarde des données (PLAN §9) :
 
@@ -70,7 +72,7 @@ Autres évolutions : PLAN §9.
 
 - La décision (`water_heater.py`) et le comptage (`PulseMeter`) restent purs :
   ni entrée-sortie, ni lecture de l'horloge. De même `measure_day` et `predict`
-  (`estimate.py`). Durées calculées en UTC.
+  (`estimate.py`), et `measure` (`surplus.py`). Durées calculées en UTC.
 - Le contrôleur n'utilise que la bibliothèque standard. Toute dépendance
   ajoutée est justifiée et fixée à une version exacte.
 - Les paramètres vont dans le TOML, pas dans le code. Un nouveau paramètre est

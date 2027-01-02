@@ -193,6 +193,15 @@ services.
 `~/avant-zelec`, avec l'ancien `web.toml`. `uv sync` désinstalle les extras
 qu'on ne lui cite pas : garder `--extra web --extra pi` à chaque mise à jour.
 
+**Passer à la version « excédent mesuré ».** Pas encore fait. Le nouveau code
+refuse de démarrer sans `resale` (`[prices]`) ni la section `[surplus]`, que
+l'ancien ignore : compléter `config.toml` **avant** de redémarrer, d'après
+`config/config.example.toml`. `house_load_w` ne sert plus. Redémarrer ensuite
+`domotic`, puis `domotic-web` (le premier crée la table `surplus` que lit le
+second). `domotic-zelec` n'a pas à redémarrer. Dans `zelec.toml`,
+`surplus_window_min` ne sert plus. Vérifier, entre 9h et 17h hors jour rouge,
+que la raison affichée n'est pas `excédent inconnu (compteurs)`.
+
 **Changer la configuration.** Modifier `/etc/domotic/controller/config.toml` : le
 contrôleur l'applique au cycle suivant, sans redémarrage du service. Une version
 invalide est refusée et signalée dans le journal système ; la précédente reste

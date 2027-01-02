@@ -12,7 +12,7 @@ Avec les réglages de `config/config.example.toml` (heure locale) :
 | Heure | Ce qui se passe |
 |---|---|
 | 6h00 | Le temps de chauffe cumulé repart de zéro (`heating_day_start`) |
-| 9h00 – 17h00 | Chauffe solaire possible (`window_start`, `window_end`), sauf un jour rouge : le Shelly se ferme quand la production dépasse le seuil de marche sur deux groupes de remontées Enphase, soit 15 min au moins, et se rouvre sous le seuil d'arrêt, ou dès que le cumul atteint les 3 h voulues |
+| 9h00 – 17h00 | Chauffe solaire possible (`window_start`, `window_end`), sauf un jour rouge : le Shelly se ferme quand l'excédent (production moins maison), moyenné sur 15 min, dépasse le seuil de marche, et se rouvre sous l'excédent minimal, ou dès que le cumul atteint les 3 h voulues |
 | 17h00 | Fin de la chauffe solaire, immédiate |
 | 22h10 – 5h50 | Heures creuses, marges de 10 min retirées (`offpeak_ranges`, `offpeak_margin_min`) |
 | fin de nuit | Le Shelly se ferme le temps de compléter les 3 h voulues (`heating_target_min`), et se rouvre à 5h50 |
@@ -36,7 +36,8 @@ chauffe solaire du jour.
 
 Le temps de chauffe **effectif**, thermostat compris, est estimé à part d'après le
 compteur de consommation (méthode : [plan, §7](../PLAN.md)). Il est affiché pour
-comparaison, sans effet sur les décisions.
+comparaison, sans effet sur les décisions. La puissance du ballon, estimée en même
+temps, sert en revanche à calculer l'excédent minimal.
 
 ## 2. Lire une décision
 
@@ -54,17 +55,17 @@ l'interface web et dans `journalctl -u domotic`.
 | `jour rouge` | ouvert | Heures pleines d'un jour rouge |
 | `couleur Tempo inconnue en période Tempo` | ouvert | Couleur inconnue entre novembre et mars : traitée comme un jour rouge |
 | `temps de chauffe atteint` | ouvert | Le cumul depuis 6h a atteint `heating_target_min` : plus de chauffe solaire, le surplus part à la vente |
-| `production indisponible` | ouvert | Envoy injoignable ou jeton refusé ; détail dans `error` |
-| `donnée Enphase périmée` | ouvert | Dernière remontée des micro-onduleurs vieille de plus de 20 min |
-| `production insuffisante` | ouvert | Production sous le seuil de marche |
-| `production au-dessus du seuil, en attente de confirmation` | ouvert | Seuil de marche franchi, à confirmer par la remontée suivante |
-| `durée minimale d'arrêt non atteinte` | ouvert | Production confirmée, mais le Shelly s'est ouvert il y a moins de 15 min |
-| `production … W confirmée au-dessus du seuil` | fermé | Début de la chauffe solaire |
-| `production suffisante` | fermé | Chauffe solaire en cours |
-| `production basse, durée minimale de marche non atteinte` | fermé | Production sous le seuil d'arrêt, mais la chauffe a commencé il y a moins de 15 min |
-| `production … W sous le seuil d'arrêt` | ouvert | Fin de la chauffe solaire |
+| `excédent inconnu (compteurs)` | ouvert | Compteurs Zélec muets depuis 5 min, ou relevés incomplets ; détail dans `error`, après `compteurs:`. Normal pendant 15 min après un redémarrage de `domotic-zelec`. La chauffe de nuit n'est pas touchée |
+| `excédent insuffisant` | ouvert | Excédent sous le seuil de marche |
+| `durée minimale d'arrêt non atteinte` | ouvert | Excédent suffisant, mais le Shelly s'est ouvert il y a moins de 15 min |
+| `excédent … W au-dessus du seuil de marche` | fermé | Début de la chauffe solaire |
+| `excédent suffisant` | fermé | Chauffe solaire en cours |
+| `excédent bas, durée minimale de marche non atteinte` | fermé | Excédent sous le minimum, mais la chauffe a commencé il y a moins de 15 min |
+| `excédent … W sous le minimum` | ouvert | Fin de la chauffe solaire |
 
-Les seuils du jour sont affichés dans le panneau Tarifs de l'interface. Une
+Les seuils sont affichés dans le panneau Tarifs de l'interface, l'excédent mesuré dans
+le panneau Suivi. La table `surplus` du journal garde, pour chaque cycle, les
+valeurs utilisées. Une
 colonne `error` non vide ne change pas toujours la décision : une erreur sur la
 couleur du lendemain, par exemple, ne sert qu'à l'affichage. En revanche, une
 erreur `shelly:` veut dire que la commande n'est pas arrivée ; ce cycle n'est
@@ -81,6 +82,10 @@ sqlite3 -readonly $J "select datetime(ts_utc,'localtime'), on_wanted, reason fro
   (select *, lag(on_wanted) over (order by ts_utc) as prev from tick)
   where prev is null or prev != on_wanted order by ts_utc desc limit 20"
 
+# Excédent vu par le contrôleur, et minimum demandé
+sqlite3 -readonly $J "select datetime(ts_utc,'localtime'), round(production_w), round(house_w),
+  round(production_w - house_w) as excedent, round(required_w) from surplus order by ts_utc desc limit 20"
+
 # Raisons des dernières 24 h, en minutes
 sqlite3 -readonly $J "select reason, count(*) from tick
   where ts_utc >= strftime('%Y-%m-%dT%H:%M:%S','now','-1 day') group by reason order by 2 desc"
@@ -96,17 +101,18 @@ sqlite3 -readonly $J "select datetime(ts_utc,'localtime'), error from tick
 | Réglage | Où | Effet |
 |---|---|---|
 | Temps de chauffe par jour (`heating_target_min`) | Interface, panneau Chauffe-eau | Limite la chauffe solaire du jour, et avance ou recule le début du complément de nuit |
-| Prix d'achat (`[prices]`) | Interface, panneau Tarifs | Déplace les seuils solaires (formule au [plan, §7](../PLAN.md)) |
-| Âge maximal d'une remontée (`max_report_age_min`) | Interface, panneau Suivi | Au-delà, plus de chauffe solaire |
+| Prix d'achat et de rachat (`[prices]`) | Interface, panneau Tarifs | Déplace les seuils solaires (formule au [plan, §7](../PLAN.md)) |
+| Âge maximal d'une remontée (`max_report_age_min`) | Interface, panneau Suivi | Affichage seulement : au-delà, production Enlighten marquée périmée |
 | Mois où une couleur inconnue vaut rouge | Interface, panneau Tempo | — |
-| Puissance du ballon, consommation de la maison, hystérésis | `config.toml` | Seuils solaires |
+| Puissance du ballon avant toute mesure, hystérésis | `config.toml` | Seuils solaires |
+| Mesure de l'excédent (`[surplus]`) : durée moyennée, couverture, âge maximal des relevés | `config.toml` | Réactivité de la chauffe solaire, et délai avant de déclarer l'excédent inconnu |
 | Heures creuses et leur marge, plage solaire, début de la journée de chauffe, intervalle entre deux changements | `config.toml` | Horaires de chauffe |
 
 Les unités et les valeurs par défaut sont dans `config/config.example.toml`.
 Sur le Pi, le fichier est `/etc/domotic/controller/config.toml`
 ([déploiement, §9](deploiement-pi.md)). Toute nouvelle configuration, depuis
 l'interface ou le fichier, ouvre le Shelly : une chauffe solaire en cours ne
-reprend qu'après 15 min et une nouvelle confirmation ; un complément de nuit
+reprend qu'après 15 min, si l'excédent suffit encore ; un complément de nuit
 reprend au cycle suivant.
 
 **Si les heures creuses changent** (contrat, Linky) : modifier
