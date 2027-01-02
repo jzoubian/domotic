@@ -35,6 +35,13 @@ CREATE TABLE IF NOT EXISTS surplus (
     heater_power_w REAL NOT NULL,
     required_w REAL NOT NULL
 );
+CREATE TABLE IF NOT EXISTS heating_target (
+    ts_utc TEXT PRIMARY KEY,
+    target_min REAL NOT NULL,
+    predicted_min REAL,
+    reason TEXT NOT NULL,
+    config_hash TEXT NOT NULL REFERENCES config(hash)
+);
 CREATE TABLE IF NOT EXISTS inverter (
     serial TEXT NOT NULL,
     report_utc TEXT NOT NULL,
@@ -100,6 +107,7 @@ class Journal:
         self.db = sqlite3.connect(path)
         self.db.executescript(_SCHEMA)
         self.config_hash = config_hash
+        self._target = None  # dernier temps visé enregistré
         self.db.execute(
             "INSERT OR IGNORE INTO config VALUES (?, ?, ?)",
             (config_hash, config_text, datetime.now(timezone.utc).isoformat()),
@@ -128,6 +136,17 @@ class Journal:
         self.db.execute("INSERT OR REPLACE INTO surplus VALUES (?, ?, ?, ?, ?)",
                         (ts.isoformat(), measured.production_w, measured.house_w, measured.heater_power_w, required_w))
         self.db.commit()
+
+    def heating_target(self, ts, target) -> None:
+        """Temps de chauffe visé, enregistré au démarrage puis à chaque changement."""
+        if target == self._target:
+            return
+        minute = timedelta(minutes=1)
+        self.db.execute("INSERT OR REPLACE INTO heating_target VALUES (?, ?, ?, ?, ?)",
+                        (ts.isoformat(), target.heating / minute,
+                         None if target.predicted is None else target.predicted / minute, target.reason, self.config_hash))
+        self.db.commit()
+        self._target = target
 
     def heated(self, since: datetime, now: datetime, period_s: float, dry_run: bool) -> timedelta:
         return heated(self.db, since, now, period_s, dry_run)

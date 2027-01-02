@@ -30,7 +30,7 @@ max_power_w = 4000
 
 [estimate]
 # Chaque jour à 6h : mesure de la chauffe écoulée, prévision de l'excédent minimal
-# et du temps de chauffe (PLAN §7). Le contrôleur n'en lit que la puissance du ballon.
+# et du temps de chauffe (PLAN §7). Le contrôleur lit la puissance du ballon et le temps de chauffe.
 controller_config = "/etc/domotic/controller/config.toml"  # prix, heures creuses, journal
 store = "/var/lib/domotic/estimate.sqlite"
 house_window_min = 60      # minutes avant la fermeture du Shelly où l'on mesure la maison seule

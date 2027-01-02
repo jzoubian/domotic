@@ -19,6 +19,7 @@ PARAMS = Params(
     offpeak=(OffPeakRange(time(22), time(6)),),
     offpeak_margin=timedelta(minutes=10),
     heating_target=timedelta(hours=3),
+    heating_margin=timedelta(hours=1),
     heating_day_start=time(6),
     change_interval=timedelta(minutes=15),
     max_report_age=timedelta(minutes=20),
@@ -41,7 +42,8 @@ def simulate(start, profile_w, tempo=Tempo.BLUE, ctrl=None, clock_ok=True, manua
     for i, w in enumerate(profile_w):
         now = start + timedelta(minutes=i)
         surplus = None if w is None else Surplus(w + 500, 500, PARAMS.heater_power_w, now)
-        out.append(ctrl.step(now, surplus, tempo, clock_ok=clock_ok, heated=heated, manual=manual))
+        out.append(ctrl.step(now, surplus, tempo, clock_ok=clock_ok, heated=heated,
+                             target=ctrl.params.heating_target, manual=manual))
         heated += timedelta(minutes=out[-1].on)
     return ctrl, out
 
@@ -112,9 +114,9 @@ def test_window_is_local_time_across_dst():
 def test_rejects_naive_or_local_time():
     ctrl = WaterHeaterController(PARAMS, paris(2026, 6, 15, 9))
     with pytest.raises(ValueError):
-        ctrl.step(datetime(2026, 6, 15, 11), None, Tempo.BLUE, clock_ok=True, heated=timedelta(0))
+        ctrl.step(datetime(2026, 6, 15, 11), None, Tempo.BLUE, clock_ok=True, heated=timedelta(0), target=PARAMS.heating_target)
     with pytest.raises(ValueError):
-        ctrl.step(datetime(2026, 6, 15, 11, tzinfo=PARIS), None, Tempo.BLUE, clock_ok=True, heated=timedelta(0))
+        ctrl.step(datetime(2026, 6, 15, 11, tzinfo=PARIS), None, Tempo.BLUE, clock_ok=True, heated=timedelta(0), target=PARAMS.heating_target)
 
 
 def test_params_require_hysteresis():
@@ -180,7 +182,7 @@ def test_night_heating_does_not_flicker_when_cycles_are_irregular():
     now, heated, decisions = paris(2026, 1, 16, 2), timedelta(0), []
     ctrl = WaterHeaterController(PARAMS, now)
     for i in range(225):  # jusqu'à 5h48 environ
-        decisions.append(ctrl.step(now, None, Tempo.BLUE, clock_ok=True, heated=heated).on)
+        decisions.append(ctrl.step(now, None, Tempo.BLUE, clock_ok=True, heated=heated, target=PARAMS.heating_target).on)
         elapsed = timedelta(seconds=60 + 0.7 * (-1) ** i)
         # Le cumul lu dans le journal peut s'écarter un peu du temps réel.
         heated += (elapsed + timedelta(seconds=0.2)) * decisions[-1]
@@ -270,4 +272,4 @@ def test_the_measured_heater_power_sets_the_threshold():
     for heater_w, heats in ((2442, True), (3000, False)):  # marche à 1513 W ou à 1767 W
         ctrl = WaterHeaterController(PARAMS, now - timedelta(hours=1))
         assert ctrl.step(now, Surplus(2100, 500, heater_w, now), Tempo.BLUE,
-                         clock_ok=True, heated=timedelta(0)).on is heats
+                         clock_ok=True, heated=timedelta(0), target=PARAMS.heating_target).on is heats

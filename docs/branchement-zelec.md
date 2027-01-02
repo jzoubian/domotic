@@ -187,7 +187,8 @@ On fait la bascule quand le Smartbee est retiré.
 
 Deux programmes, séparés du contrôleur, qui lit leurs bases. Si `domotic-zelec`
 s'arrête, **il n'y a plus de chauffe solaire** ; celle de nuit continue. Sans
-`domotic-estimate`, le contrôleur garde la dernière puissance du ballon connue.
+`domotic-estimate`, le contrôleur garde la dernière puissance du ballon connue et
+vise le temps de chauffe maximal.
 
 | Programme | Rôle | Lancement |
 |---|---|---|

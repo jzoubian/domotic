@@ -106,7 +106,8 @@ class Params:
     resale: float  # prix de rachat du surplus, en centimes d'euro par kWh
     offpeak: tuple[OffPeakRange, ...]
     offpeak_margin: timedelta  # retirée au début et à la fin de chaque plage
-    heating_target: timedelta  # temps de chauffe voulu par journée de chauffe
+    heating_target: timedelta  # temps de chauffe par journée de chauffe, sans prévision ; plafond sinon
+    heating_margin: timedelta  # ajoutée au temps de chauffe prévu (`target.py`)
     heating_day_start: time  # heure locale de remise à zéro du cumul
     change_interval: timedelta  # entre deux changements d'état
     max_report_age: timedelta  # remontée Enphase, affichage seulement
@@ -127,6 +128,9 @@ class Params:
                 raise ValueError("plage d'heures creuses plus courte que ses marges")
         if not self.heating_target > timedelta(0):
             raise ValueError("heating_target_min doit être > 0")
+        if not self.heating_margin > timedelta(0):
+            # Sans marge, une chauffe trop courte réduirait les suivantes.
+            raise ValueError("heating_margin_min doit être > 0")
         if not self.window_start < self.window_end:
             raise ValueError("window_start doit précéder window_end")
 
@@ -144,12 +148,12 @@ class Params:
         return (self._utc(first, self.heating_day_start),
                 self._utc(first + timedelta(days=1), self.heating_day_start))
 
-    def night_start(self, now: datetime, heated: timedelta) -> datetime | None:
+    def night_start(self, now: datetime, heated: timedelta, target: timedelta) -> datetime | None:
         """Début (UTC) le plus tardif pour finir la chauffe en heures creuses ; None si rien ne manque.
 
         Si les heures creuses ne suffisent pas, c'est leur début.
         """
-        missing = self.heating_target - heated
+        missing = target - heated
         if missing <= timedelta(0):
             return None
         start = None
@@ -217,10 +221,10 @@ class WaterHeaterController:
         self._solar = False  # la marche en cours vient-elle du soleil ?
 
     def step(self, now: datetime, surplus: Surplus | None, tempo: Tempo, *,
-             clock_ok: bool, heated: timedelta, manual: Manual | None = None) -> Decision:
-        """`heated` : temps de chauffe déjà cumulé depuis le début de la journée de chauffe."""
+             clock_ok: bool, heated: timedelta, target: timedelta, manual: Manual | None = None) -> Decision:
+        """`heated` : temps de chauffe déjà cumulé depuis le début de la journée de chauffe ; `target` : temps visé."""
         _require_utc(now)
-        self._night = self._night_due(now, heated)
+        self._night = self._night_due(now, heated, target)
         decision = self._without_sun(now, clock_ok, manual)
         if decision is not None:
             self._solar = False
@@ -229,14 +233,14 @@ class WaterHeaterController:
             # Fin des heures creuses ou d'une chauffe forcée : la durée minimale de
             # marche ne protège que la chauffe solaire.
             self._set(False, now, "")
-        decision = self._sun(now, surplus, tempo, heated)
+        decision = self._sun(now, surplus, tempo, heated >= target)
         self._solar = decision.on
         return decision
 
-    def _night_due(self, now: datetime, heated: timedelta) -> bool:
+    def _night_due(self, now: datetime, heated: timedelta, target: timedelta) -> bool:
         if not self.params.is_offpeak(now.astimezone(self.params.timezone).time()):
             return False
-        start = self.params.night_start(now, heated)
+        start = self.params.night_start(now, heated, target)
         # Une fois commencée, la chauffe continue : à chaque cycle, `start` avance
         # avec le cumul et reste à quelques secondes de `now`.
         return start is not None and (self._night or now >= start)
@@ -251,8 +255,8 @@ class WaterHeaterController:
             return self._set(True, now, "heures creuses")
         return None
 
-    def _sun(self, now: datetime, surplus: Surplus | None, tempo: Tempo, heated: timedelta) -> Decision:
-        blocked = self._blocking_reason(now, surplus, tempo, heated)
+    def _sun(self, now: datetime, surplus: Surplus | None, tempo: Tempo, reached: bool) -> Decision:
+        blocked = self._blocking_reason(now, surplus, tempo, reached)
         if blocked is not None:
             return self._set(False, now, blocked)
         assert surplus is not None  # garanti par _blocking_reason
@@ -273,7 +277,7 @@ class WaterHeaterController:
             return Decision(False, "durée minimale d'arrêt non atteinte")
         return self._set(True, now, f"excédent {surplus.watts:.0f} W au-dessus du seuil de marche")
 
-    def _blocking_reason(self, now: datetime, surplus: Surplus | None, tempo: Tempo, heated: timedelta) -> str | None:
+    def _blocking_reason(self, now: datetime, surplus: Surplus | None, tempo: Tempo, reached: bool) -> str | None:
         p = self.params
         local = now.astimezone(p.timezone)
         if not (p.window_start <= local.time() < p.window_end):
@@ -282,7 +286,7 @@ class WaterHeaterController:
             return "jour rouge"
         if p.is_red(tempo, local):
             return "couleur Tempo inconnue en période Tempo"
-        if heated >= p.heating_target:
+        if reached:
             return "temps de chauffe atteint"
         if surplus is None:
             return "excédent inconnu (compteurs)"

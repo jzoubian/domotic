@@ -13,6 +13,7 @@ from domotic import backup, zelec
 from domotic.config import Config
 from domotic.estimate import EstimateConfig, read_only
 from domotic.journal import heated
+from domotic.target import Target
 from domotic.water_heater import Params, Surplus, Tempo
 
 
@@ -111,6 +112,7 @@ class Snapshot:
 
     tick: Tick | None
     heated: timedelta  # depuis le début de la journée de chauffe
+    target: Target  # temps de chauffe visé par le contrôleur
     surplus: list[tuple[datetime, Surplus, float]]  # aujourd'hui, avec l'excédent minimal appliqué par le contrôleur
     pv_today: list[tuple[datetime, float]]  # une valeur par remontée, pas par cycle
     inverters: list[Inverter]
@@ -193,6 +195,15 @@ def _estimates(db: sqlite3.Connection, since: date, heater: Params) -> list[DayE
     return [DayEstimate(day, **values) for day, values in sorted(found.items())]
 
 
+def _target(db: sqlite3.Connection, cfg: Config) -> Target:
+    """Temps visé appliqué par le contrôleur ; le réglage tant qu'il n'a rien enregistré avec cette configuration."""
+    row = db.execute("SELECT target_min, predicted_min, reason FROM heating_target WHERE config_hash = ?"
+                     " ORDER BY ts_utc DESC LIMIT 1", (cfg.hash,)).fetchone()
+    if row is None:
+        return Target(cfg.heater.heating_target, None, "réglage")
+    return Target(timedelta(minutes=row[0]), None if row[1] is None else timedelta(minutes=row[1]), row[2])
+
+
 def _metering(cfg: Config, meters: EstimateConfig, now: datetime) -> Metering:
     # Une panne des compteurs ne doit pas masquer l'état du chauffe-eau.
     midnight = day_start(now, cfg.heater.timezone)
@@ -236,6 +247,7 @@ def read(cfg: Config, now: datetime, meters: EstimateConfig | None = None,
         return Snapshot(
             tick=Tick(_dt(row[0]), row[1], _dt(row[2]), row[3], bool(row[4]), row[5], bool(row[6]), row[7]) if row else None,
             heated=heated(db, cfg.heater.heating_day(now)[0], now, cfg.period_s, cfg.dry_run),
+            target=_target(db, cfg),
             surplus=[
                 (_dt(ts), Surplus(production, house, power, _dt(ts)), required)
                 for ts, production, house, power, required in db.execute(

@@ -89,9 +89,12 @@ ENLIGHTEN: tuple[Setting, ...] = (
                "Les remontées arrivent environ toutes les 15 min."),
 )
 HEATER: tuple[Setting, ...] = (
-    IntSetting("water_heater", "heating_target_min", "Temps de chauffe voulu par jour", "min", 30, 450,
-               "180 min = 3 h. La chauffe solaire s'arrête une fois ce temps atteint. "
-               "Ce que le soleil n'a pas fourni est chauffé en heures creuses, en fin de nuit."),
+    IntSetting("water_heater", "heating_target_min", "Temps de chauffe maximal par jour", "min", 30, 450,
+               "360 min = 6 h. Appliqué en entier sans prévision, ou quand le thermostat n'a pas coupé la veille : "
+               "prévoir de quoi chauffer tout le ballon. Sinon, c'est un plafond."),
+    IntSetting("water_heater", "heating_margin_min", "Marge sur le temps de chauffe prévu", "min", 15, 450,
+               "Temps visé = prévision + marge. Le soleil s'arrête à ce temps, les heures creuses complètent "
+               "en fin de nuit. Avec 450 min, c'est toujours le maximum qui s'applique."),
 )
 TEMPO: tuple[Setting, ...] = (
     IntSetting("tempo", "retry_s", "Délai entre deux essais", "s", 60, 86400,

@@ -18,8 +18,7 @@ soleil et nuit. Si le thermostat n'a pas coupé avant la dernière ouverture du
 Shelly, le ballon aurait pu chauffer plus : ce temps est un minimum.
 
 La prévision du jour est la moyenne des dernières mesures valides. Le contrôleur
-en lit la puissance du ballon (`surplus.py`) ; le temps de chauffe prévu n'est
-qu'affiché.
+en lit la puissance du ballon (`surplus.py`) et le temps de chauffe (`target.py`).
 
 `measure_day` et `predict` sont pures ; `run` lit et écrit les bases.
 """

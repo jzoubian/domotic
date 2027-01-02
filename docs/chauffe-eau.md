@@ -11,13 +11,18 @@ Avec les réglages de `config/config.example.toml` (heure locale) :
 
 | Heure | Ce qui se passe |
 |---|---|
-| 6h00 | Le temps de chauffe cumulé repart de zéro (`heating_day_start`) |
-| 9h00 – 17h00 | Chauffe solaire possible (`window_start`, `window_end`), sauf un jour rouge : le Shelly se ferme quand l'excédent (production moins maison), moyenné sur 15 min, dépasse le seuil de marche, et se rouvre sous l'excédent minimal, ou dès que le cumul atteint les 3 h voulues |
+| 6h00 | Le temps de chauffe cumulé repart de zéro (`heating_day_start`) ; le temps visé est calculé pour la journée |
+| 9h00 – 17h00 | Chauffe solaire possible (`window_start`, `window_end`), sauf un jour rouge : le Shelly se ferme quand l'excédent (production moins maison), moyenné sur 15 min, dépasse le seuil de marche, et se rouvre sous l'excédent minimal, ou dès que le cumul atteint le temps visé |
 | 17h00 | Fin de la chauffe solaire, immédiate |
 | 22h10 – 5h50 | Heures creuses, marges de 10 min retirées (`offpeak_ranges`, `offpeak_margin_min`) |
-| fin de nuit | Le Shelly se ferme le temps de compléter les 3 h voulues (`heating_target_min`), et se rouvre à 5h50 |
+| fin de nuit | Le Shelly se ferme le temps de compléter le temps visé, et se rouvre à 5h50 |
 
-Début du complément de nuit, selon la chauffe solaire du jour :
+Le **temps visé** est le besoin prévu à 6h d'après les jours précédents, plus une marge
+(`heating_margin_min`), sans dépasser `heating_target_min`. Ce maximum s'applique
+en entier si la prévision manque, ou si le thermostat n'a pas coupé la veille
+(raisons : [plan, §7](../PLAN.md)). L'interface affiche le temps visé et sa raison.
+
+Début du complément de nuit, selon la chauffe solaire du jour, pour 3 h visées :
 
 | Chauffe solaire | Complément de nuit |
 |---|---|
@@ -35,9 +40,9 @@ Chaque jour à 17h, avant toute chauffe de nuit, le cumul est donc le temps de
 chauffe solaire du jour.
 
 Le temps de chauffe **effectif**, thermostat compris, est estimé à part d'après le
-compteur de consommation (méthode : [plan, §7](../PLAN.md)). Il est affiché pour
-comparaison, sans effet sur les décisions. La puissance du ballon, estimée en même
-temps, sert en revanche à calculer l'excédent minimal.
+compteur de consommation (méthode : [plan, §7](../PLAN.md)). C'est de lui que vient
+la prévision. La puissance du ballon, estimée en même temps, sert à calculer
+l'excédent minimal.
 
 ## 2. Lire une décision
 
@@ -54,7 +59,7 @@ l'interface web et dans `journalctl -u domotic`.
 | `hors plage solaire` | ouvert | Heures pleines hors de 9h – 17h, ou heures creuses avec le cumul atteint ou un complément pas encore commencé |
 | `jour rouge` | ouvert | Heures pleines d'un jour rouge |
 | `couleur Tempo inconnue en période Tempo` | ouvert | Couleur inconnue entre novembre et mars : traitée comme un jour rouge |
-| `temps de chauffe atteint` | ouvert | Le cumul depuis 6h a atteint `heating_target_min` : plus de chauffe solaire, le surplus part à la vente |
+| `temps de chauffe atteint` | ouvert | Le cumul depuis 6h a atteint le temps visé : plus de chauffe solaire, le surplus part à la vente |
 | `excédent inconnu (compteurs)` | ouvert | Compteurs Zélec muets depuis 5 min, ou relevés incomplets ; détail dans `error`, après `compteurs:`. Normal pendant 15 min après un redémarrage de `domotic-zelec`. La chauffe de nuit n'est pas touchée |
 | `excédent insuffisant` | ouvert | Excédent sous le seuil de marche |
 | `durée minimale d'arrêt non atteinte` | ouvert | Excédent suffisant, mais le Shelly s'est ouvert il y a moins de 15 min |
@@ -86,6 +91,10 @@ sqlite3 -readonly $J "select datetime(ts_utc,'localtime'), on_wanted, reason fro
 sqlite3 -readonly $J "select datetime(ts_utc,'localtime'), round(production_w), round(house_w),
   round(production_w - house_w) as excedent, round(required_w) from surplus order by ts_utc desc limit 20"
 
+# Temps de chauffe visé, besoin prévu (minutes) et raison
+sqlite3 -readonly $J "select datetime(ts_utc,'localtime'), round(target_min), round(predicted_min), reason
+  from heating_target order by ts_utc desc limit 20"
+
 # Raisons des dernières 24 h, en minutes
 sqlite3 -readonly $J "select reason, count(*) from tick
   where ts_utc >= strftime('%Y-%m-%dT%H:%M:%S','now','-1 day') group by reason order by 2 desc"
@@ -100,7 +109,8 @@ sqlite3 -readonly $J "select datetime(ts_utc,'localtime'), error from tick
 
 | Réglage | Où | Effet |
 |---|---|---|
-| Temps de chauffe par jour (`heating_target_min`) | Interface, panneau Chauffe-eau | Limite la chauffe solaire du jour, et avance ou recule le début du complément de nuit |
+| Temps de chauffe maximal (`heating_target_min`) | Interface, panneau Chauffe-eau | Appliqué en cas de doute sur la prévision, plafond sinon. Doit suffire à chauffer tout le ballon |
+| Marge sur la prévision (`heating_margin_min`) | Interface, panneau Chauffe-eau | À augmenter si l'eau manque certains matins. À 450 min, le maximum s'applique toujours |
 | Prix d'achat et de rachat (`[prices]`) | Interface, panneau Tarifs | Déplace les seuils solaires (formule au [plan, §7](../PLAN.md)) |
 | Âge maximal d'une remontée (`max_report_age_min`) | Interface, panneau Suivi | Affichage seulement : au-delà, production Enlighten marquée périmée |
 | Mois où une couleur inconnue vaut rouge | Interface, panneau Tempo | — |
@@ -125,7 +135,8 @@ remonte sur les plages précédentes si elle ne suffit pas. Garder
 ## 4. Pas d'eau chaude le matin
 
 1. **Le complément a-t-il eu lieu ?** Interface, ou première requête du §2 :
-   on attend `heures creuses` à partir de l'heure prévue (2h50 sans soleil).
+   on attend `heures creuses` à partir de l'heure prévue. S'il a eu
+   lieu mais n'a pas suffi, augmenter la marge (§3).
 2. **Raison `heure non vérifiée (NTP)`** : Internet ou le serveur NTP sont
    en panne. Lancer une **marche forcée** depuis l'interface (4 h, à
    renouveler), puis rétablir l'accès à Internet.

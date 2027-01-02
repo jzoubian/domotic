@@ -173,8 +173,9 @@ def _duration(d: timedelta) -> str:
 def _heating_time(cfg: Config, snap: Snapshot, now: datetime) -> str:
     p, tz = cfg.heater, cfg.heater.timezone
     rows = [(f"Chauffe cumulée depuis {p.heating_day_start:%H:%M}",
-             f"{_duration(snap.heated)} sur {_duration(p.heating_target)}")]
-    start = p.night_start(now, snap.heated)
+             f"{_duration(snap.heated)} sur {_duration(snap.target.heating)}"),
+            ("Temps de chauffe visé", snap.target.reason)]
+    start = p.night_start(now, snap.heated, snap.target.heating)
     if start is None:
         rows.append(("Complément en heures creuses", "inutile, durée atteinte"))
     elif start > now + timedelta(seconds=2 * cfg.period_s):  # sinon en cours : la décision l'indique déjà
@@ -305,7 +306,7 @@ def _heater_power(cfg: Config, snap: Snapshot) -> float:
 
 
 def _forecast(cfg: Config, snap: Snapshot, now: datetime) -> str:
-    """Prévisions de 6h ; le contrôleur n'utilise que la puissance du ballon."""
+    """Prévisions de 6h, et ce que le contrôleur en fait."""
     m, p, tz = snap.metering, cfg.heater, cfg.heater.timezone
     if m is None:
         return ""
@@ -344,7 +345,7 @@ def _forecast(cfg: Config, snap: Snapshot, now: datetime) -> str:
         "Temps de chauffe par jour, en heures",
         [Series("Prévu", "s1", points(lambda e: None if e.heating_min is None else e.heating_min / 60), 1.5),
          Series("Mesuré", "s2", points(total_h), 1.5, dots=True)],
-        lambda h: _minutes(h * 60), 3, (target_h, f"Réglage actuel {_duration(p.heating_target)}"))
+        lambda h: _minutes(h * 60), 3, (target_h, f"Maximum {_duration(p.heating_target)}"))
 
     def cut(e: DayEstimate) -> str:
         if e.full:
@@ -358,7 +359,7 @@ def _forecast(cfg: Config, snap: Snapshot, now: datetime) -> str:
         for e in reversed(m.estimates)
     )
     return (
-        f'<section>{title}<p class="sub">Calculées à 6h. Le contrôleur se sert de la puissance du ballon, pas du temps de chauffe. '
+        f'<section>{title}<p class="sub">Calculées à 6h. Le temps de chauffe visé ajoute une marge à la prévision. '
         "Excédent minimal : production moins consommation de la maison à partir de laquelle chauffer "
         f"coûte moins cher qu'en heures creuses.</p>{late}"
         + _rows([
@@ -368,7 +369,7 @@ def _forecast(cfg: Config, snap: Snapshot, now: datetime) -> str:
             ("Excédent minimal, jour blanc", _optional_watts(p.required_surplus_w(Tempo.WHITE, _heater_power(cfg, snap)))),
             ("Temps de chauffe prévu",
              f"{at_least if current.heating_min is not None else ''}{_minutes(current.heating_min)}"
-             f" (réglage {_duration(p.heating_target)})"),
+             f" (marge {_duration(p.heating_margin)}, maximum {_duration(p.heating_target)})"),
         ])
         + (_note("info", "Certains jours, le Shelly s'est ouvert avant la coupure du thermostat : "
                          "le besoin réel peut être plus long") if current.at_least else "")
