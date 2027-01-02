@@ -255,8 +255,8 @@ l'envoi. Recopier ensuite `config/backup.example.toml` et
 Drive ont été supprimés après relecture des nouvelles copies.
 
 **Passer à la version « couleur du lendemain à 11h ».** Pas encore installée. Le
-nouveau code refuse de démarrer sans `tomorrow_from` ni `tomorrow_check`
-(`[tempo]`), que l'ancien ignore : compléter `config.toml` **avant** de
+nouveau code refuse de démarrer sans `tomorrow_from` (`[tempo]`),
+que l'ancien ignore : compléter `config.toml` **avant** de
 redémarrer, d'après `config/config.example.toml`. Redémarrer ensuite `domotic`, puis
 `domotic-web`.
 

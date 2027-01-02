@@ -269,4 +269,4 @@ Les tests portent sur la logique de décision, en lui fournissant des séries de
 - [x] Remontées Enphase toutes les 15 min environ, et non 5 (relevé du 2026-12-20) : sans effet sur la chauffe depuis que les compteurs Zélec mesurent l'excédent (2027-01-02). Les 15 min entre deux changements sont conservées, pour d'autres raisons (§7).
 - [ ] Puissance exacte du ballon (plaque signalétique).
 - [x] Source de la couleur Tempo : service public `api-couleur-tempo.fr`, sans compte.
-- [x] Heure d'annonce de la couleur du lendemain : vers 11h selon l'application EDF, 17h selon le contrat. Elle n'est demandée qu'à partir de 11h, puis vérifiée à 18h (2027-01-02). Affichage seulement : la décision relit la couleur du jour même après minuit.
+- [x] Heure d'annonce de la couleur du lendemain : vers 11h selon l'application EDF, 17h selon le contrat. Elle n'est demandée qu'à partir de 11h (2027-01-02). Pas de vérification le soir : elle ne sert qu'à l'affichage, et la décision utilise la couleur du jour, redemandée après minuit.

@@ -12,9 +12,8 @@ token_file = "/etc/domotic/enphase.token"  # jeton propriétaire (entrez.enphase
 [tempo]
 url = "https://www.api-couleur-tempo.fr/api/jourTempo/today"
 tomorrow_url = "https://www.api-couleur-tempo.fr/api/jourTempo/tomorrow"  # affichage seulement
-# Couleur du lendemain, heures locales : annoncée vers 11h (application EDF), à 17h selon le contrat.
+# Couleur du lendemain, heure locale : annoncée vers 11h (application EDF), à 17h selon le contrat.
 tomorrow_from = "11:00"                    # pas de demande avant cette heure
-tomorrow_check = "18:00"                   # relue une fois à partir de cette heure
 retry_s = 900                              # secondes entre deux essais tant que la couleur est inconnue
 # Contingents annuels, et jours passés à la date du relevé (incluse). Les jours
 # suivants sont comptés dans le journal. Remise à zéro automatique le 1er septembre.

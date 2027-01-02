@@ -118,33 +118,14 @@ def test_tomorrow_color_is_retried_until_published(tmp_path, monkeypatch):
     assert src.color(day + timedelta(days=1), NOON) is tempo.Tempo.UNKNOWN
 
 
-def test_tomorrow_color_is_asked_from_11h_and_checked_at_18h(tmp_path, monkeypatch):
-    day, clock = date(2026, 12, 21), [0.0]
+def test_tomorrow_color_is_not_asked_before_11h(tmp_path):
+    day = date(2026, 12, 21)
     answer = tmp_path / "tomorrow.json"
-    monkeypatch.setattr(tempo._time, "monotonic", lambda: clock[0])
-    src = tempo.TempoSource(answer.as_uri(), 900, 1, start=time(11), check=time(18))
+    answer.write_text(json.dumps({"dateJour": "2026-12-21", "codeJour": 1}))
+    src = tempo.TempoSource(answer.as_uri(), 900, 1, start=time(11))
 
-    def publish(code):
-        answer.write_text(json.dumps({"dateJour": "2026-12-21", "codeJour": code}))
-
-    def at(hour, minute=0):
-        clock[0] = (hour * 60 + minute) * 60.0
-        return src.color(day, time(hour, minute))
-
-    publish(1)
-    assert at(10, 59) is tempo.Tempo.UNKNOWN and src.known is None
-    assert at(11) is tempo.Tempo.BLUE and src.known
-    publish(3)
-    assert at(17, 59) is tempo.Tempo.BLUE and src.known is None  # pas relue avant 18h
-    answer.unlink()
-    assert at(18) is tempo.Tempo.BLUE and src.error  # lecture manquée : couleur gardée, nouvel essai
-    publish(0)
-    assert at(18, 15) is tempo.Tempo.BLUE and src.known is None
-    publish(3)
-    assert at(18, 30) is tempo.Tempo.RED
-    assert src.known.color is tempo.Tempo.RED
-    answer.unlink()
-    assert at(20) is tempo.Tempo.RED and src.error is None  # vérifiée : plus aucune demande
+    assert src.color(day, time(10, 59)) is tempo.Tempo.UNKNOWN and src.known is None
+    assert src.color(day, time(11)) is tempo.Tempo.BLUE and src.known
 
 
 def test_clock_is_trusted_for_a_while_after_the_server_disappears(monkeypatch):

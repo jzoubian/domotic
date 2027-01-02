@@ -102,7 +102,7 @@ def run(cfg: config_mod.Config, once: bool = False) -> config_mod.Config | None:
     ctrl = WaterHeaterController(cfg.heater, now)
     tempo_src = TempoSource(cfg.tempo_url, cfg.tempo_retry_s, cfg.http_timeout_s)
     tomorrow_src = TempoSource(cfg.tempo_tomorrow_url, cfg.tempo_retry_s, cfg.http_timeout_s,
-                               start=cfg.tempo_tomorrow_from, check=cfg.tempo_tomorrow_check)
+                               start=cfg.tempo_tomorrow_from)
     clock = ClockSource(cfg.ntp_server, cfg.ntp_period_s, cfg.ntp_max_age_s, cfg.ntp_max_offset_s, cfg.http_timeout_s)
     journal = Journal(cfg.journal_path, cfg.hash, cfg.text)
     log.info("démarrage, config %s, %s", cfg.hash, "SIMULATION" if cfg.dry_run else "COMMANDE RÉELLE")
