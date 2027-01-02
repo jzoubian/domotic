@@ -214,6 +214,14 @@ servent plus. Lancer ensuite `sudo systemctl start domotic-estimate` pour
 recalculer les 30 derniers jours, puis redémarrer `domotic-web`, qui lit le même
 fichier.
 
+**Passer à la version « médiane des marches ».** Fait le 2027-01-02 à 16h20 ;
+l'ancienne version, `config.toml` et `estimate.sqlite` sont gardés sur le Pi dans
+`~/avant-mediane`. Aucun paramètre nouveau. `heater_power_w` est passé de 3000 à
+2400 W sur le Pi, pour centrer le tri des marches (à 30 % près) sur la puissance
+réelle du ballon ; l'exemple garde 3000 W : reporter ce réglage si on le recopie.
+Après le `rsync`, lancer `sudo systemctl start domotic-estimate`, puis redémarrer
+`domotic` et `domotic-web`.
+
 **Changer la configuration.** Modifier `/etc/domotic/controller/config.toml` : le
 contrôleur l'applique au cycle suivant, sans redémarrage du service. Une version
 invalide est refusée et signalée dans le journal système ; la précédente reste
