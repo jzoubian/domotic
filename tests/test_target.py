@@ -68,7 +68,7 @@ def cfg(tmp_path):
 def store(cfg, prediction_day="2027-01-02", measured_day="2027-01-01", full=1, night=143.0):
     db = sqlite3.connect(cfg.estimate_store)
     db.executescript(estimate._SCHEMA)
-    db.execute("INSERT INTO prediction VALUES (?, 2442, 0, 0, 120, 0, '', '', '')", (prediction_day,))
+    db.execute("INSERT INTO prediction VALUES (?, 2442, 0, 0, 180, 0, '', '', '')", (prediction_day,))
     db.execute("INSERT INTO heating_day VALUES (?, 0, ?, ?, NULL, NULL, NULL, '', '', '', '')", (measured_day, night, full))
     db.commit()
     db.close()

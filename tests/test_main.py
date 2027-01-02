@@ -239,7 +239,7 @@ def test_night_starts_later_when_the_predicted_need_is_short(config_file, monkey
     cfg = config.load(config_file)
     db = sqlite3.connect(cfg.estimate_store)
     db.executescript(estimate._SCHEMA)
-    db.execute("INSERT INTO prediction VALUES ('2027-01-02', NULL, NULL, NULL, 120, 0, '', '', '')")
+    db.execute("INSERT INTO prediction VALUES ('2027-01-02', NULL, NULL, NULL, 180, 0, '', '', '')")
     db.execute("INSERT INTO heating_day VALUES ('2027-01-01', 0, 143, 1, NULL, NULL, NULL, '', '', '', '')")
     db.commit()
     db.close()
@@ -251,4 +251,4 @@ def test_night_starts_later_when_the_predicted_need_is_short(config_file, monkey
     main.run(cfg, once=True)
     assert query(config_file, "SELECT on_wanted FROM tick ORDER BY rowid") == [(0,), (1,), (1,)]
     assert query(config_file, "SELECT target_min, predicted_min FROM heating_target ORDER BY rowid") == [
-        (240, 120), (240, 120), (360, None)]
+        (240, 180), (240, 180), (360, None)]

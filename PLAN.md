@@ -141,12 +141,12 @@ Dans l'ordre de priorité :
 | Anti-battement | Au moins 15 min entre deux changements, en marche comme à l'arrêt (`change_interval_min`). Les arrêts de sûreté (défaut, excédent inconnu, jour rouge, 17h) et l'arrêt au temps de chauffe atteint restent immédiats | — |
 | Défaut | Couleur Tempo indisponible | Shelly ouvert |
 
-**Temps de chauffe visé (décision du 2027-01-02).** Chaque jour, soleil compris : `prévision de 6h + heating_margin_min` (120 min), au plus `heating_target_min` (360 min). Les deux réglages sont modifiables dans l'interface.
+**Temps de chauffe visé (décision du 2027-01-02).** Chaque jour, soleil compris : `prévision de 6h + heating_margin_min` (60 min), au plus `heating_target_min` (360 min). Les deux réglages sont modifiables dans l'interface.
 
 - **Pourquoi.** À durée fixe, il faut choisir entre manquer d'eau chaude et chauffer dès minuit une eau qui refroidit jusqu'au matin.
 - **Une marge, car la prévision seule ne peut que baisser.** Si le Shelly s'ouvre avant la coupure du thermostat, on mesure la durée commandée et non le besoin. Appliquée telle quelle, la prévision réduirait la chauffe jour après jour.
-- **Retour au réglage complet** si la veille n'a pas été mesurée jusqu'à la coupure : nuit trop courte, arrêt forcé, compteur muet, estimation absente. Une nuit trop courte est donc suivie d'une nuit complète. `heating_target_min` doit suffire à chauffer tout le ballon.
-- **Valeur de la marge.** Les trois premiers besoins mesurés vont de 2h24 à 5h37 : trop d'écart pour 60 min. Même 120 min auraient laissé la journée du 31/12 trop courte d'environ 50 min, la prévision ne reposant alors que sur une mesure. Une marge trop grande coûte peu, puisque le thermostat coupe. À revoir avec plus de mesures.
+- **Retour au réglage complet** si la veille n'a pas été mesurée jusqu'à la coupure : nuit trop courte, arrêt forcé, coupure ambiguë, compteur muet, estimation absente. Une nuit trop courte est donc suivie d'une nuit complète. Un ballon froid demande environ 3 h ; les 6 h du réglage servent à observer la coupure pendant la mise au point.
+- **Valeur de la marge.** Les deux premières journées mesurées demandent 2h45 et 3h57 : c'est peu pour la fixer. À revoir avec plus de mesures ; une marge trop grande coûte peu, puisque le thermostat coupe.
 - **Contrepartie.** Un jour de besoin exceptionnel (invités), l'eau peut manquer le premier matin ; la marche forcée y remédie.
 - Le temps visé est enregistré avec sa raison dans la table `heating_target` du journal, au démarrage et à chaque changement.
 
@@ -183,15 +183,19 @@ Prix en centimes d'euro par kWh : achat TTC relevé le 2026-12-20, rachat à 10,
 
 | Grandeur | Méthode |
 |---|---|
-| Maison | Consommation dans l'heure qui précède la fermeture, Shelly ouvert (moyenne de la moitié centrale des relevés, insensible aux pointes) |
-| Le ballon chauffe | Shelly fermé, et consommation supérieure à la maison d'au moins la moitié de `heater_power_w`, ou restée assez forte pour contenir le ballon (75 % de `heater_power_w`), lissée sur 5 min |
-| Coupure du thermostat | Le ballon ne chauffe plus alors que le Shelly est encore fermé |
-| Puissance du ballon | Écart moyen pendant la chauffe, **la nuit seulement** ; écarté si la maison varie de plus de `max_house_spread_w` avant la chauffe |
+| Maison | Médiane de la consommation dans l'heure qui précède la fermeture |
+| Début de la chauffe | Marche montante de la taille du ballon à la fermeture du Shelly. Sans elle, le ballon est déjà chaud si la consommation est trop faible pour le contenir ; sinon le début est brouillé |
+| Coupure du thermostat | Seule marche descendante de la taille du ballon (à 15 % près), au plus `max_heating_min` (195 min) après la fermeture, et qui n'est pas la fin d'un appareil démarré pendant la chauffe |
+| Puissance du ballon | Moyenne des deux marches, **la nuit seulement**. Pour reconnaître les marches : médiane de celles des 30 derniers jours |
 | Temps de chauffe effectif | Soleil et nuit séparés, puis additionnés, de 6h à 6h |
 
 Chaque jour à 6h, la prévision est la moyenne des 5 dernières mesures valides de moins de 30 jours. Des mesures plutôt que des jours : quand le soleil suffit, il n'y a pas de chauffe de nuit, donc pas de mesure de puissance ce jour-là.
 
-**Fausse coupure corrigée le 2027-01-02.** Dans la nuit du 31/12 au 01/01, un appareil d'environ 2,5 kW, en marche avant la chauffe, s'est arrêté vers 3h50 : l'estimation y voyait la coupure du thermostat, qui n'a eu lieu qu'à 5h27 (besoin de 5h37, et non 3h52). Une coupure n'est plus retenue que si la consommation devient trop faible pour contenir le ballon. Une maison très chargée peut donc cacher la coupure : on revient alors au réglage complet.
+**Des marches, pas un niveau (décision du 2027-01-02).** La première méthode comparait la consommation à celle de la maison avant la chauffe. Or la voiture en charge tire 2,3 kW, presque autant que le ballon (2,4 kW), et un lave-vaisselle ajoute un pic d'une vingtaine de minutes. Nuit du 31/12 : voiture branchée de 22h09 à 5h27, ballon coupé à 3h46.
+
+- **Dans le doute, la journée n'est pas mesurée** : aucune ou plusieurs marches possibles, ou fermeture brouillée. C'est le cas de la nuit du 01/01.
+- **Limite.** Une charge de voiture qui s'arrête moins de 3h15 après la fermeture du Shelly rend la coupure ambiguë.
+- **La forme de la courbe ne prédit pas la durée.** La résistance tire une puissance constante, que l'eau soit froide ou presque chaude. Le pic et la décroissance observés viennent d'autres appareils : ils existent aussi Shelly ouvert.
 
 Si le Shelly s'ouvre avant la coupure, la mesure est un minimum et la prévision est affichée « au moins ».
 

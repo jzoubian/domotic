@@ -58,7 +58,7 @@ offpeak_margin_min = 10    # minutes retirées au début et à la fin ; au moins
 # Temps de chauffe visé par jour, soleil compris : prévision de 6h + heating_margin_min, au plus
 # heating_target_min. Atteint, il arrête la chauffe solaire ; les heures creuses complètent sinon.
 heating_target_min = 360   # minutes ; appliqué sans prévision, ou si le thermostat n'a pas coupé la veille : de quoi chauffer tout le ballon
-heating_margin_min = 120   # minutes ajoutées à la prévision, pour aller d'ordinaire jusqu'à la coupure du thermostat
+heating_margin_min = 60    # minutes ajoutées à la prévision, pour aller d'ordinaire jusqu'à la coupure du thermostat
 heating_day_start = "06:00"       # heure locale de remise à zéro du temps de chauffe cumulé
 change_interval_min = 15   # minutes : durée minimale en marche, à l'arrêt
 max_report_age_min = 20    # minutes ; au-delà, production Enlighten affichée comme périmée (sans effet sur la chauffe)

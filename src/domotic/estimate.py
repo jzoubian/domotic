@@ -1,17 +1,17 @@
 """Estimation du chauffe-eau d'après le compteur de consommation.
 
-Physique de la mesure : le compteur voit la maison entière. Quand le Shelly se
-ferme, la consommation monte de la puissance du ballon ; quand le thermostat
-coupe, elle retombe au niveau de la maison, Shelly encore fermé. Pour chaque
-fermeture (lue dans le journal du contrôleur) :
+Physique de la mesure : le compteur voit la maison entière. La résistance du
+ballon tire une puissance constante, de l'eau froide à l'eau chaude : sa chauffe
+est un créneau, une marche montante quand le Shelly se ferme, une descendante de
+même taille quand le thermostat coupe. Le niveau entre les deux ne prouve rien :
+une voiture en charge tire presque autant que le ballon. Pour chaque fermeture
+(lue dans le journal du contrôleur), on cherche donc la marche descendante :
 
-- maison : consommation dans l'heure qui précède, Shelly ouvert ;
-- le ballon chauffe quand la consommation dépasse la maison d'au moins la moitié
-  de sa puissance nominale, ou reste assez forte pour le contenir : un gros
-  appareil qui s'arrête pendant la chauffe ne doit pas passer pour le thermostat.
-  Le doute allonge donc la chauffe estimée, jamais l'inverse ;
-- puissance du ballon : écart moyen pendant la chauffe, la nuit seulement, quand
-  la maison est assez calme pour que l'écart vienne du ballon.
+- de la taille du ballon, au plus `max_heating` après la fermeture (ballon froid) ;
+- qui n'est pas la fin d'un appareil démarré pendant la chauffe.
+
+Aucune ou plusieurs candidates, ou fermeture brouillée par un autre appareil :
+la journée n'est pas mesurée, plutôt que devinée.
 
 Une journée de chauffe (de 6h à 6h) donne ainsi le temps de chauffe effectif,
 soleil et nuit. Si le thermostat n'a pas coupé avant la dernière ouverture du
@@ -44,8 +44,11 @@ log = logging.getLogger("domotic.estimate")
 
 Period = tuple[datetime, datetime]
 
-_MIN_HOUSE_SAMPLES = 10  # en dessous, on garde la mesure de la fermeture précédente
-_SMOOTHING = 5  # relevés : une bouilloire ne doit pas passer pour le ballon
+_SIDE = 4  # relevés de chaque côté d'une marche ; leur médiane ignore une pointe d'une minute
+_STEP_TOLERANCE = 0.15  # écart relatif entre une marche et la puissance du ballon
+_EDGE_SHARE = 0.6  # à l'ouverture, marche minimale prouvant que le ballon chauffait encore
+_APPLIANCE_SHARE = 0.7  # un appareil peut s'arrêter un peu plus haut qu'il n'a démarré
+_SAME_RUN = timedelta(minutes=5)  # redémarrage du contrôleur : une seule chauffe
 # Part de la puissance du ballon sous laquelle un relevé exclut qu'il chauffe. La
 # marge couvre l'incertitude sur cette puissance et l'arrondi à l'impulsion (60 W sur 1 min).
 HEATING_SHARE = 0.75
@@ -60,9 +63,8 @@ class EstimateConfig:
     zelec_store: Path
     store: Path
     house_window: timedelta
-    max_house_spread_w: float
     min_coverage: float
-    min_night_heating: timedelta
+    max_heating: timedelta
     average_count: int
     max_age_days: int
 
@@ -77,9 +79,8 @@ def load_config(path: Path) -> EstimateConfig:
         zelec_store=meters.store,
         store=Path(raw["store"]),
         house_window=timedelta(minutes=raw["house_window_min"]),
-        max_house_spread_w=float(raw["max_house_spread_w"]),
         min_coverage=float(raw["min_coverage"]),
-        min_night_heating=timedelta(minutes=raw["min_night_heating_min"]),
+        max_heating=timedelta(minutes=raw["max_heating_min"]),
         average_count=int(raw["average_count"]),
         max_age_days=int(raw["max_age_days"]),
     )
@@ -114,88 +115,124 @@ class Prediction:
     at_least: bool  # au moins une journée moyennée sans coupure du thermostat
 
 
-def _midmean(values: list[float]) -> float:
-    """Moyenne de la moitié centrale : ignore les pointes, sans l'arrondi d'une médiane d'impulsions."""
-    ordered = sorted(values)
-    cut = len(ordered) // 4
-    return statistics.fmean(ordered[cut:len(ordered) - cut])
+def _level(samples: list[Sample]) -> float | None:
+    return statistics.median(s.watts for s in samples) if len(samples) == _SIDE else None
 
 
-def _spread(values: list[float]) -> float:
-    deciles = statistics.quantiles(values, n=10, method="inclusive")
-    return deciles[-1] - deciles[0]
+def _step(load: list[Sample], start: datetime, end: datetime) -> float | None:
+    """Marche entre les relevés finis avant `start` et ceux commencés après `end` ; None s'il en manque."""
+    before = _level([s for s in load if start - 2 * _SIDE * timedelta(minutes=1) <= s.start and s.end <= start][-_SIDE:])
+    after = _level([s for s in load if end <= s.start < end + 2 * _SIDE * timedelta(minutes=1)][:_SIDE])
+    return None if before is None or after is None else after - before
 
 
-def _smooth(flags: list[bool]) -> list[bool]:
-    half = _SMOOTHING // 2
-    windows = (flags[max(0, i - half):i + half + 1] for i in range(len(flags)))
-    return [2 * sum(w) > len(w) for w in windows]
+def _runs(closed: list[Period]) -> list[list[Period]]:
+    """Fermetures regroupées par chauffe."""
+    runs: list[list[Period]] = []
+    for period in closed:
+        if runs and period[0] - runs[-1][-1][1] <= _SAME_RUN:
+            runs[-1].append(period)
+        else:
+            runs.append([period])
+    return [r for r in runs if r[-1][1] - r[0][0] >= _SHORTEST_RUN]
 
 
-def _alone(load: list[Sample], closed: list[Period]) -> list[Sample]:
-    """Relevés pris Shelly ouvert : la maison sans le ballon."""
-    return [s for s in load if not any(s.start < end and start < s.end for start, end in closed)]
+def _closed_time(run: list[Period], until: datetime) -> timedelta:
+    return sum((max(timedelta(), min(end, until) - start) for start, end in run), timedelta())
 
 
-def _before(alone: list[Sample], start: datetime, cfg: EstimateConfig) -> list[float]:
-    """Puissance de la maison avant une fermeture ; vide si trop peu de relevés."""
-    watts = [s.watts for s in alone if start - cfg.house_window <= s.start and s.end <= start]
-    return watts if len(watts) >= _MIN_HOUSE_SAMPLES else []
+def heater_steps(load: list[Sample], closed: list[Period], heater: Params) -> list[float]:
+    """Marches crédibles du ballon aux fermetures."""
+    steps = [_step(load, run[0][0], run[0][0]) for run in _runs(closed)]
+    return [w for w in steps if w is not None and 0.7 <= w / heater.heater_power_w <= 1.3]
 
 
-def _heating(inside: list[Sample], base: float, heater: Params) -> list[bool]:
-    """Le ballon chauffe-t-il pendant chacun de ces relevés, pris Shelly fermé ?"""
-    return _smooth([_above_house(s, base, heater) or s.watts >= HEATING_SHARE * heater.heater_power_w for s in inside])
+def _steps(inside: list[Sample], smallest: float) -> list[tuple[datetime, float]]:
+    """Marches (instant, hauteur) d'au moins `smallest`, chacune à son maximum."""
+    found = []
+    heights = {}
+    for i in range(_SIDE, len(inside) - _SIDE):
+        # Le relevé `i` contient la marche : il n'est compté d'aucun côté.
+        height = _level(inside[i + 1:i + 1 + _SIDE]) - _level(inside[i - _SIDE:i])
+        if abs(height) >= smallest:
+            heights[i] = height
+    for i, height in sorted(heights.items(), key=lambda item: -abs(item[1])):
+        if all(abs(i - k) > _SIDE for k, _ in found):
+            found.append((i, height))
+    steps = []
+    for i, height in sorted(found):
+        before, after = _level(inside[i - _SIDE:i]), _level(inside[i + 1:i + 1 + _SIDE])
+        # La moyenne du relevé dit à quel moment de sa minute la marche a eu lieu.
+        share = min(1.0, max(0.0, (inside[i].watts - after) / (before - after)))
+        steps.append((inside[i].start + share * (inside[i].end - inside[i].start), height))
+    return steps
 
 
-def _above_house(s: Sample, base: float, heater: Params) -> bool:
-    return s.watts - base >= heater.heater_power_w / 2
+def _cuts(inside: list[Sample], power_w: float) -> list[tuple[datetime, float]]:
+    """Marches descendantes qui peuvent être la coupure du thermostat."""
+    running: list[float] = []  # appareils démarrés pendant la chauffe
+    cuts = []
+    for ts, height in _steps(inside, power_w / 2):
+        if height > 0:
+            running.append(height)
+            continue
+        own = [w for w in running if w >= _APPLIANCE_SHARE * -height]
+        if own:
+            running.remove(min(own, key=lambda w: abs(w + height)))
+        elif abs(-height - power_w) <= _STEP_TOLERANCE * power_w:
+            cuts.append((ts, -height))
+    return cuts
 
 
-def measure_day(day: date, load: list[Sample], closed: list[Period], heater: Params, cfg: EstimateConfig) -> HeatingDay:
-    """`load` : consommation, depuis au moins `house_window` avant la première fermeture."""
-    runs = [(start, end) for start, end in closed if end - start >= _SHORTEST_RUN]
+def measure_day(day: date, load: list[Sample], closed: list[Period], heater: Params, cfg: EstimateConfig,
+                power_w: float) -> HeatingDay:
+    """`load` : consommation, depuis au moins `house_window` avant la première fermeture ; `power_w` : ballon."""
+    runs = _runs(closed)
     if not runs:
         return HeatingDay(day, note="aucune chauffe commandée")
-    alone = _alone(load, closed)
-
     solar = night = timedelta()
-    full, last_heating = False, None
-    house: list[float] = []
-    night_house: list[float] = []
-    night_excess: list[float] = []
-    night_heating = timedelta()
-    for start, end in runs:
-        house = _before(alone, start, cfg) or house
+    full, cut, night_power, night_house = False, None, None, None
+    for run in runs:
+        start, end = run[0][0], run[-1][1]
+        before = [s for s in load if start - cfg.house_window <= s.start and s.end <= start]
         inside = [s for s in load if start <= s.start and s.end <= end]
         # Les relevés à cheval sur la fermeture et l'ouverture sont écartés : une minute de chaque côté.
         expected = (end - start - timedelta(minutes=2)).total_seconds()
-        if not house or not inside or sum(s.duration_s for s in inside) < cfg.min_coverage * expected:
+        rise = _step(load, start, start)
+        if rise is None or sum(s.duration_s for s in inside) < cfg.min_coverage * expected:
             return HeatingDay(day, note="relevés du compteur incomplets")
-        if not any(house) or not any(s.wh for s in inside):
+        if not any(s.wh for s in before) or not any(s.wh for s in inside):
             # Une maison ne descend jamais à 0 W : ce n'est pas un ballon déjà chaud.
             return HeatingDay(day, note="compteur muet ou non raccordé")
-        base = _midmean(house)
-        flags = _heating(inside, base, heater)
-        heated = (end - start) * (sum(flags) / len(flags))
-        if any(flags):
-            last_heating = max(s.end for s, on in zip(inside, flags) if on)
-        full = not any(flags[-_SMOOTHING:])
+
+        drop = None
+        if abs(rise - power_w) <= 2 * _STEP_TOLERANCE * power_w:
+            limit = start + cfg.max_heating
+            cuts = [c for c in _cuts(inside, power_w) if c[0] <= limit]
+            if len(cuts) > 1:
+                return HeatingDay(day, note="coupure du thermostat ambiguë")
+            if cuts:
+                cut, drop = cuts[0]
+                full = True
+            else:
+                fall = _step(load, end, end)
+                if end > limit or fall is None or -fall < _EDGE_SHARE * power_w:
+                    return HeatingDay(day, note="coupure du thermostat introuvable")
+                full, cut = False, None
+            heated = _closed_time(run, cut or end)
+        elif all(s.watts < HEATING_SHARE * power_w for s in inside[:_SIDE]):
+            full, cut, heated = True, None, timedelta()  # ballon déjà chaud
+        else:
+            return HeatingDay(day, note="début de chauffe brouillé par un autre appareil")
+
         if heater.is_offpeak(start.astimezone(heater.timezone).time()):
             night += heated
-            if _spread(house) <= cfg.max_house_spread_w:
-                night_house = house
-                night_excess += [s.watts - base for s, on in zip(inside, flags) if on and _above_house(s, base, heater)]
-                night_heating += heated
+            night_house = statistics.median(s.watts for s in before)
+            if drop is not None:
+                night_power = (rise + drop) / 2
         else:
             solar += heated
-    return HeatingDay(
-        day, solar, night, full,
-        thermostat=last_heating if full else None,
-        heater_power_w=_midmean(night_excess) if night_excess and night_heating >= cfg.min_night_heating else None,
-        house_load_w=_midmean(night_house) if night_house else None,
-        note="" if night_house or not night else "maison trop agitée avant la chauffe de nuit",
-    )
+    return HeatingDay(day, solar, night, full, thermostat=cut, heater_power_w=night_power, house_load_w=night_house)
 
 
 def predict(day: date, measured: list[HeatingDay], cfg: EstimateConfig) -> Prediction:
@@ -264,7 +301,7 @@ def run(cfg: EstimateConfig, now: datetime) -> Prediction:
     ctrl = config.load(cfg.controller_config)
     heater = ctrl.heater
     today_start, _ = heater.heating_day(now)
-    measured = []
+    days: list[tuple[date, list[Sample], list[Period]]] = []
     with closing(read_only(cfg.zelec_store)) as meters, closing(read_only(ctrl.journal_path)) as journal:
         end = today_start
         for _ in range(cfg.max_age_days):
@@ -273,8 +310,11 @@ def run(cfg: EstimateConfig, now: datetime) -> Prediction:
             if load:
                 # dry_run=False : en simulation, le ballon n'a pas été commandé.
                 closed = closed_periods(journal, start, end, ctrl.period_s, dry_run=False)
-                measured.append(measure_day(start.astimezone(heater.timezone).date(), load, closed, heater, cfg))
+                days.append((start.astimezone(heater.timezone).date(), load, closed))
             end = start
+    steps = [w for _, load, closed in days for w in heater_steps(load, closed, heater)]
+    power_w = statistics.median(steps) if steps else heater.heater_power_w
+    measured = [measure_day(day, load, closed, heater, cfg, power_w) for day, load, closed in days]
     prediction = predict(today_start.astimezone(heater.timezone).date(), measured, cfg)
     _save(cfg, ctrl, now, measured, prediction)
     return prediction

@@ -9,7 +9,7 @@ from zoneinfo import ZoneInfo
 import pytest
 
 from domotic import config, estimate, zelec
-from domotic.estimate import HeatingDay, measure_day, predict
+from domotic.estimate import HeatingDay, predict
 from domotic.journal import Journal
 from domotic.zelec import Sample
 
@@ -37,6 +37,10 @@ def consumption(heating, power_w=2700, house_w=lambda ts: 250, start=at(5), end=
         counted = int(energy)
         ts += MINUTE
     return out
+
+
+def measure_day(day, load, closed, heater, cfg, power_w=2700):
+    return estimate.measure_day(day, load, closed, heater, cfg, power_w)
 
 
 def minutes(d):
@@ -84,29 +88,43 @@ def test_tank_already_hot_heats_zero_minutes_and_says_nothing_of_the_power():
     assert d.heater_power_w is None and d.house_load_w == pytest.approx(250, abs=25)
 
 
-def test_appliance_stopping_during_the_night_is_not_the_thermostat():
-    # Nuit du 31/12/2026 : 2,6 kW d'autres appareils, arrêtés à 3h50 ; le ballon chauffe jusqu'à 5h25.
-    house = lambda ts: 3450 if ts < at(3, 50, 27) else 850
+def test_car_plugged_in_before_the_heating_is_not_the_tank():
+    # Nuit du 31/12/2026 : voiture en charge de 22h09 à 5h27 (2,3 kW), ballon de 2,4 kW de 1h48 à 3h46.
+    house = lambda ts: 3200 if at(22, 9) <= ts < at(5, 27, 27) else 900
     run = (at(1, 48, 27), at(5, 50, 27))
-    d = measure_day(DAY, consumption([(run[0], at(5, 25, 27))], power_w=2400, house_w=house), [run], HEATER, CFG)
-    assert minutes(d.night) == pytest.approx(217, abs=2)
-    assert d.full and abs(d.thermostat - at(5, 25, 27)) <= 2 * MINUTE
-    assert d.heater_power_w == pytest.approx(2400, abs=40)
+    d = measure_day(DAY, consumption([(run[0], at(3, 46, 27))], power_w=2400, house_w=house), [run], HEATER, CFG, 2400)
+    assert minutes(d.night) == pytest.approx(118, abs=2)
+    assert d.full and abs(d.thermostat - at(3, 46, 27)) <= 2 * MINUTE
+    assert d.heater_power_w == pytest.approx(2400, abs=60)
 
 
-def test_busy_house_that_could_hide_the_cut_never_proves_it():
-    house = lambda ts: 3450
+def test_car_that_stops_during_the_heating_leaves_the_cut_ambiguous():
+    # Deux marches de la taille du ballon en moins de 3 h 15 : rien ne dit laquelle est la sienne.
+    house = lambda ts: 3200 if ts < at(3, 30, 27) else 900
+    run = (at(1, 48, 27), at(5, 50, 27))
+    d = measure_day(DAY, consumption([(run[0], at(4, 30, 27))], power_w=2400, house_w=house), [run], HEATER, CFG, 2400)
+    assert d.total is None and "ambiguë" in d.note
+
+
+def test_dishwasher_run_during_the_heating_is_not_the_thermostat():
+    # Nuit du 30/12/2026 : une résistance de 2,5 kW pendant 16 min.
+    house = lambda ts: 2950 if at(3, 10, 27) <= ts < at(3, 26, 27) else 450
     run = (at(2, 50, 27), at(5, 50, 27))
-    assert not measure_day(DAY, consumption([(run[0], at(4, 0, 27))], house_w=house), [run], HEATER, CFG).full
+    d = measure_day(DAY, consumption([(run[0], at(5, 35, 27))], house_w=house), [run], HEATER, CFG)
+    assert minutes(d.night) == pytest.approx(165, abs=2) and d.full
 
 
-def test_restless_house_before_the_night_gives_no_power():
-    # Lave-vaisselle par à-coups de 2 kW dans l'heure qui précède.
-    house = lambda ts: 2250 if at(2, 0, 27) <= ts < at(2, 50, 27) and ts.minute % 10 < 3 else 250
+def test_appliance_switched_at_the_closing_leaves_the_day_unmeasured():
+    # La voiture s'arrête quand le Shelly se ferme : la marche du ballon est invisible.
+    house = lambda ts: 2750 if ts < at(2, 50, 27) else 450
     run = (at(2, 50, 27), at(5, 50, 27))
-    d = measure_day(DAY, consumption([run], house_w=house), [run], HEATER, CFG)
-    assert d.heater_power_w is None and d.house_load_w is None and "agitée" in d.note
-    assert minutes(d.night) == pytest.approx(180, abs=2)
+    d = measure_day(DAY, consumption([(run[0], at(4, 50, 27))], house_w=house), [run], HEATER, CFG)
+    assert d.total is None and "brouillé" in d.note
+
+
+def test_heating_longer_than_a_cold_tank_needs_is_not_believed():
+    run = (at(23, 50), at(5, 50, 27))
+    assert measure_day(DAY, consumption([run]), [run], HEATER, CFG).total is None
 
 
 def test_controller_restart_during_the_night_keeps_the_house_level():
@@ -181,6 +199,6 @@ def test_daily_run_reads_the_journal_and_stores_the_prediction_without_touching_
     [(d, night, full)] = stored.execute("SELECT day, night_min, full FROM heating_day WHERE night_min IS NOT NULL").fetchall()
     assert (d, full) == ("2026-12-26", 1) and night == pytest.approx(120, abs=2)
     [(blue, white)] = stored.execute("SELECT required_surplus_blue_w, required_surplus_white_w FROM prediction").fetchall()
-    assert 1130 < white < blue < 1260  # ballon de 2,7 kW, rachat à 10 cts
+    assert 1100 < white < blue < 1260  # ballon de 2,7 kW mesuré à 60 W près, rachat à 10 cts
     stored.close()
     assert before == (ctrl.path.read_text(), ctrl.journal_path.read_bytes())
