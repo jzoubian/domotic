@@ -204,7 +204,9 @@ second). `domotic-zelec` n'a pas à redémarrer. Dans `zelec.toml`,
 `surplus_window_min` ne sert plus. Vérifier, entre 9h et 17h hors jour rouge,
 que la raison affichée n'est pas `excédent inconnu (compteurs)`.
 
-**Passer à la version « marches du ballon ».** Seule l'estimation change. Elle
+**Passer à la version « marches du ballon ».** Fait le 2027-01-02 à 16h04 ;
+l'ancienne version, `zelec.toml` et `estimate.sqlite` sont gardés sur le Pi dans
+`~/avant-marches`. Seule l'estimation change, `domotic` n'a pas à redémarrer. Elle
 refuse de démarrer sans `max_heating_min` (`[estimate]` de
 `/etc/domotic/zelec.toml`), que l'ancienne ignore : l'ajouter d'abord, d'après
 `config/zelec.example.toml` ; `max_house_spread_w` et `min_night_heating_min` ne

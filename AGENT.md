@@ -39,7 +39,7 @@ Ensuite (v2), compteurs Zélec sur le Pi n°1 :
 - [ ] Première chauffe solaire sur l'excédent observée en réel
 - [x] Temps de chauffe prévu : affiché seulement, la durée reste fixe (décision du 2027-01-02, PLAN §7)
 - [x] Coupure du thermostat repérée par les marches du ballon (PLAN §7) : testée sur le portable
-- [ ] La même, installée sur le Pi n°1 ([docs/deploiement-pi.md](docs/deploiement-pi.md), §9)
+- [x] La même, installée sur le Pi n°1 le 2027-01-02 ([docs/deploiement-pi.md](docs/deploiement-pi.md), §9)
 
 Sauvegarde des données (PLAN §9) :
 
