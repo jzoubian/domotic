@@ -39,7 +39,7 @@ class Config:
     http_timeout_s: float
     journal_path: Path
     meter_store: Path  # relevés des compteurs Zélec
-    estimate_store: Path  # puissance du ballon mesurée la nuit
+    estimate_store: Path  # puissance du ballon, mesurée à ses marches montantes
     surplus_window: timedelta
     surplus_min_coverage: float
     surplus_max_age: timedelta

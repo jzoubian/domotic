@@ -77,7 +77,7 @@ class DayEstimate:
     day: date
     blue_w: float | None = None  # excédent minimal pour chauffer, aux prix actuels
     white_w: float | None = None
-    predicted_power_w: float | None = None  # ballon, moyenne des dernières nuits
+    predicted_power_w: float | None = None  # ballon, médiane des marches montantes
     heating_min: float | None = None  # temps de chauffe prévu
     at_least: bool = False
     solar_min: float | None = None  # chauffe effective mesurée
