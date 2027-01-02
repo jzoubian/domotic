@@ -28,8 +28,8 @@ installé l'application ; Google ne la reçoit pas.
 
 ## Conservation et suppression
 
-Par défaut, l'application garde les 7 dernières sauvegardes quotidiennes et les
-12 dernières mensuelles, puis supprime les plus anciennes. Tout peut être effacé
+L'application garde la dernière sauvegarde, et une par version antérieure du
+logiciel. Elle n'en supprime aucune d'elle-même. Tout peut être effacé
 à tout moment en supprimant le dossier `domotic` du Drive.
 
 L'autorisation, conservée sur l'appareil qui fait les sauvegardes, se retire sur

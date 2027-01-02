@@ -95,9 +95,13 @@ attendre mais vérifie l'heure à chaque cycle ; d'ici là, seule la marche forc
 
 ```bash
 cd ~/Workspace/perso/domotic
-rsync -av --exclude .venv --exclude __pycache__ --exclude .pytest_cache --exclude .direnv ./ domotic-pi:/opt/domotic/
+git diff --quiet HEAD && git log -1 --format=%cs_%h --abbrev=7 > VERSION &&
+  rsync -av --exclude .venv --exclude __pycache__ --exclude .pytest_cache --exclude .direnv ./ domotic-pi:/opt/domotic/
 scp -p ~/.config/enphase.token domotic-pi:enphase.token
 ```
+
+`VERSION` donne à la [sauvegarde](sauvegarde.md) la version installée. La copie est
+refusée si des modifications ne sont pas commitées : la version serait fausse.
 
 ## 7. Installer le service (Pi)
 
@@ -148,7 +152,15 @@ commandes ci-dessus. De nouvelles lignes doivent apparaître sans intervention.
 
 ## 9. Exploitation
 
-**Mettre à jour le code.** Lancer les tests, refaire le `rsync` du §6, puis :
+**Mettre à jour le code.** Lancer les tests, puis sauvegarder les bases sous la
+version encore en service, pour pouvoir y revenir
+([sauvegarde, §7](sauvegarde.md)) :
+
+```bash
+ssh -t domotic-pi sudo systemctl start domotic-backup
+```
+
+Refaire la copie du §6, puis :
 
 ```bash
 ssh -t domotic-pi 'cd /opt/domotic && UV_PYTHON_DOWNLOADS=never uv sync --frozen --no-dev --extra web --extra pi && sudo systemctl restart domotic'

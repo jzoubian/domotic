@@ -1,4 +1,4 @@
-"""Sauvegarde : copie d'une base en service, restauration, rotation et échecs, avec le vrai rclone."""
+"""Sauvegarde : copie d'une base en service, restauration, versions et échecs, avec le vrai rclone."""
 
 import gzip
 import shutil
@@ -15,6 +15,7 @@ import pytest
 from domotic import backup
 
 EXAMPLE = Path(__file__).parent.parent / "config" / "backup.example.toml"
+OLD, NEW = "2026-12-30_aaaaaaa", "2027-01-02_bbbbbbb"
 NOW = datetime(2026, 12, 30, 5, 30, tzinfo=timezone.utc)
 
 needs_rclone = pytest.mark.skipif(shutil.which("rclone") is None, reason="rclone absent (fourni par nix develop)")
@@ -34,16 +35,18 @@ def count(path):
 @pytest.fixture
 def cfg(tmp_path):
     (tmp_path / "rclone.conf").touch()
+    (tmp_path / "VERSION").write_text(f"{OLD}\n")
     source = tmp_path / "journal.sqlite"
     fill(source, 10)
     return replace(backup.load_config(EXAMPLE), databases=(source,), remote=f"{tmp_path}/drive/",
-                   rclone_config=tmp_path / "rclone.conf", work_dir=tmp_path / "work",
+                   rclone_config=tmp_path / "rclone.conf", version_file=tmp_path / "VERSION",
+                   work_dir=tmp_path / "work",
                    status_file=tmp_path / "status.json")
 
 
-def restored(cfg, folder, tmp_path):
+def restored(cfg, version, tmp_path):
     out = tmp_path / "restored.sqlite"
-    out.write_bytes(gzip.decompress((Path(cfg.remote) / folder / "journal.sqlite.gz").read_bytes()))
+    out.write_bytes(gzip.decompress((Path(cfg.remote) / "version" / version / "journal.sqlite.gz").read_bytes()))
     return count(out)
 
 
@@ -77,18 +80,28 @@ def test_copy_that_never_ends_is_abandoned(cfg, tmp_path):
 
 
 @needs_rclone
-def test_backups_can_be_restored_and_old_ones_are_rotated(cfg, tmp_path):
-    cfg = replace(cfg, keep_days=3, keep_months=2)
+def test_one_copy_per_version_and_the_old_one_is_frozen_by_an_update(cfg, tmp_path):
     source = cfg.databases[0]
-    for day in range(70):  # du 30 décembre au 9 mars
+    for day in range(6):  # mise à jour entre le 3e et le 4e jour
+        if day == 3:
+            cfg.version_file.write_text(f"{NEW}\n")
         assert backup.run_and_record(cfg, NOW + timedelta(days=day))
         fill(source, 1)
-    drive = Path(cfg.remote)
-    assert sorted(p.name for p in (drive / "jour").iterdir()) == ["2027-03-07", "2027-03-08", "2027-03-09"]
-    assert sorted(p.name for p in (drive / "mois").iterdir()) == ["2027-02", "2027-03"]
-    assert restored(cfg, "jour/2027-03-09", tmp_path) == 10 + 69
-    assert restored(cfg, "mois/2027-03", tmp_path) == 10 + 61  # état du 1er mars, pas du dernier jour
+    assert sorted(p.name for p in (Path(cfg.remote) / "version").iterdir()) == [OLD, NEW]
+    assert restored(cfg, OLD, tmp_path) == 10 + 2  # dernier état avant la mise à jour
+    assert restored(cfg, NEW, tmp_path) == 10 + 5  # dernier état tout court
     assert list(cfg.work_dir.iterdir()) == []
+
+
+@needs_rclone
+@pytest.mark.parametrize("content", [None, "", "../ailleurs"])
+def test_unknown_version_is_a_recorded_failure(cfg, content):
+    cfg.version_file.unlink()
+    if content is not None:
+        cfg.version_file.write_text(content)
+    assert not backup.run_and_record(cfg, NOW)
+    assert "VERSION" in backup.read_status(cfg.status_file).error
+    assert not Path(cfg.remote).exists()
 
 
 @needs_rclone
@@ -100,7 +113,7 @@ def test_failure_is_recorded_and_deletes_nothing(cfg, tmp_path):
     damaged = bytearray(source.read_bytes())
     damaged[3 * 4096:6 * 4096] = b"\xff" * (3 * 4096)
     source.write_bytes(damaged)
-    assert not backup.run_and_record(replace(cfg, keep_days=1, keep_months=1), NOW + timedelta(days=5))
+    assert not backup.run_and_record(cfg, NOW + timedelta(days=5))
     status = backup.read_status(cfg.status_file)
     assert status.last_success == NOW and "journal.sqlite" in status.error
     assert sorted(Path(cfg.remote).rglob("*.gz")) == before

@@ -9,11 +9,9 @@ databases = [
 ]
 remote = "domotic:"        # dépôt rclone CHIFFRÉ (type crypt) ; jamais directement « gdrive: »
 rclone_config = "/var/lib/domotic-backup/rclone.conf"  # secret ; rclone y réécrit son jeton
+version_file = "/opt/domotic/VERSION"                  # version installée, écrite au déploiement
 work_dir = "/var/lib/domotic-backup/work"              # copies temporaires, sur la carte SD (/tmp est en mémoire)
 status_file = "/var/lib/domotic-backup/status.json"    # résultat, affiché par l'interface web
-timezone = "Europe/Paris"
-keep_days = 7              # sauvegardes quotidiennes gardées
-keep_months = 12           # sauvegardes mensuelles gardées
 alert_after_h = 48         # heures sans succès avant l'alerte dans l'interface
 
 # Copie par lots : le contrôleur peut écrire entre deux lots (il attend 5 s au plus).

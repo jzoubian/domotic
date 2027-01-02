@@ -7,7 +7,7 @@ After=network-online.target
 Type=oneshot
 # Utilisateur à part : seul à lire l'accès au Drive et la clé de chiffrement.
 User=domotic-backup
-# Le Pi 3 n'a pas d'horloge sauvegardée, et les sauvegardes sont rangées par date.
+# Le Pi 3 n'a pas d'horloge sauvegardée, et l'interface affiche l'âge de la sauvegarde.
 ExecStartPre=/bin/sh -c 'until [ -e /run/systemd/timesync/synchronized ]; do sleep 10; done'
 ExecStart=/opt/domotic/.venv/bin/domotic-backup --config /etc/domotic/backup.toml
 # Attente de l'heure et envoi compris.

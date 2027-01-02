@@ -15,18 +15,24 @@ flowchart LR
     rclone -- "HTTPS" --> drive[("Google Drive<br>dossier domotic")]
 ```
 
-| Dossier du dépôt chiffré | Contenu | Gardé |
-|---|---|---|
-| `jour/AAAA-MM-JJ/` | Sauvegarde du jour | Les 7 dernières |
-| `mois/AAAA-MM/` | Première sauvegarde du mois | Les 12 dernières |
+Le dépôt chiffré contient un dossier par version du logiciel,
+`version/AAAA-MM-JJ_<commit>/` (date et numéro du commit) :
+
+- celui de la version en service est remplacé chaque jour : c'est la dernière copie ;
+- les autres ne changent plus : ils gardent le dernier état des bases sous
+  chaque ancienne version, pour pouvoir y revenir (§7).
+
+La version vient du fichier `VERSION`, écrit au déploiement
+([déploiement, §6](deploiement-pi.md)).
 
 - **Volume** : environ 0,7 Mo de données de plus par jour, soit 250 Mo par an
   (estimation du 2026-12-30). Compressées, les bases sont environ 7 fois plus
-  petites : 0,4 Mo pour 2,8 Mo ce jour-là. Rien n'est effacé dans les bases du Pi.
+  petites : 0,4 Mo pour 2,8 Mo ce jour-là. Rien n'est effacé dans les bases du Pi,
+  ni sur le Drive : supprimer à la main les versions devenues inutiles.
 - **Contrôleur** : la sauvegarde est un programme à part. La copie se fait par
   petits lots, pour laisser le contrôleur écrire. Un échec ne touche pas la chauffe.
 - **Échec** : signalé sur la page d'accueil de l'interface, avec sa cause ; en
-  rouge après 48 h sans succès. Rien n'est supprimé du Drive après un échec.
+  rouge après 48 h sans succès. Une base illisible ne remplace pas la bonne copie.
 - **Réglages** : `/etc/domotic/backup.toml`, d'après
   [backup.example.toml](../config/backup.example.toml).
 
@@ -124,8 +130,8 @@ sudo systemctl daemon-reload
 ```
 
 **Après une panne de carte SD, restaurer d'abord les bases (§6)**, et n'activer
-le timer qu'ensuite. Sinon, des bases presque vides prendraient peu à peu la
-place des bonnes sauvegardes quotidiennes.
+le timer qu'ensuite. Sinon, des bases presque vides remplaceraient dès le
+lendemain la seule copie récente.
 
 Première sauvegarde à la main, puis activation :
 
@@ -152,9 +158,10 @@ n'est pas sûre.
 ```bash
 nix develop
 export RCLONE_CONFIG=~/.config/rclone/domotic.conf
-rclone lsf -R domotic:
+rclone lsf -R --files-only --format tp domotic:version | sort   # la plus récente en dernier
+V=AAAA-MM-JJ_commit                                             # dossier choisi
 D=$(mktemp -d)
-rclone copy domotic:jour/$(date +%F) "$D" && gunzip "$D"/*.gz
+rclone copy "domotic:version/$V" "$D" && gunzip "$D"/*.gz
 for f in "$D"/*.sqlite; do echo "$f : $(sqlite3 -readonly "$f" 'pragma integrity_check')"; done   # ok
 sqlite3 -readonly "$D/journal.sqlite" "select count(*), max(ts_utc) from tick"
 ```
@@ -187,12 +194,30 @@ sudo systemctl start domotic domotic-zelec domotic-backup.timer
 
 Vérifier ensuite l'interface web, puis supprimer les copies.
 
-## 7. Dépannage
+## 7. Revenir à une version précédente
+
+Le numéro du commit est dans le nom du dossier (§5). Les mesures faites depuis la
+mise à jour restent dans la copie de la version quittée.
+
+1. Lancer une sauvegarde : `ssh -t domotic-pi sudo systemctl start domotic-backup`,
+   puis arrêter le timer : `ssh -t domotic-pi sudo systemctl stop domotic-backup.timer`.
+2. Récupérer les bases de l'ancienne version (§5).
+3. Sur le portable, `git switch --detach <commit>`, puis déployer
+   ([déploiement, §6 et §9](deploiement-pi.md)), sans relancer de sauvegarde.
+4. Remettre la configuration de l'époque si son format a changé : elle est dans
+   la table `config` du journal récupéré.
+5. Restaurer les bases (§6), ce qui relance le timer, puis `git switch main`.
+
+Une version antérieure au fichier `VERSION` ne sait pas ranger ses copies ainsi :
+laisser alors le timer arrêté.
+
+## 8. Dépannage
 
 | Message | Cause probable | Remède |
 |---|---|---|
 | `invalid_grant`, `token expired` | Autorisation révoquée, inutilisée depuis 6 mois, ou application restée en *Testing* | `rclone config reconnect gdrive:` sur le portable (§3), puis recopier `rclone.conf` (§4) |
-| `storageQuotaExceeded` | Drive plein | Faire de la place, ou baisser `keep_days` et `keep_months` |
+| `storageQuotaExceeded` | Drive plein | Faire de la place, ou supprimer d'anciennes versions : `rclone purge domotic:version/<version>` |
+| `VERSION : version illisible`, `No such file … VERSION` | Code copié sans la commande complète | Refaire la copie ([déploiement, §6](deploiement-pi.md)) |
 | `copie non terminée en 600 s` | Base devenue trop grosse pour être copiée entre deux écritures | Augmenter `copy_pages` |
 | `base endommagée` | Carte SD en fin de vie, ou coupure de courant | Restaurer (§6), changer la carte |
 

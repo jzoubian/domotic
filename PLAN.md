@@ -254,7 +254,7 @@ Les tests portent sur la logique de décision, en lui fournissant des séries de
    - **aucune purge sur le Pi** : environ 250 Mo par an, pour 52 Go libres ; les relevés à la minute serviront à valider les prévisions et à comparer les saisons ;
    - **Google Drive** : hors de la maison, donc à l'abri d'une panne de carte SD, d'un vol ou d'un incendie ; aucune commande n'en dépend ;
    - **chiffrement avant l'envoi** : la consommation à la minute montre quand la maison est vide ;
-   - **sept jours et douze mois**, plutôt qu'une seule copie : une base abîmée ou repartie de zéro n'écrase pas les bonnes ;
+   - **une seule copie, plus une par version du logiciel** (décision du 2027-01-02, à la place de sept jours et douze mois) : la dernière suffit après une panne, les autres permettent de revenir en arrière. Une base abîmée est refusée avant l'envoi ; une base repartie de zéro, elle, remplacerait la copie récente, d'où la restauration avant de relancer le timer ;
    - **programme et utilisateur séparés** : ni le contrôleur ni l'interface web n'ont accès au Drive.
 
 ## 10. Questions ouvertes

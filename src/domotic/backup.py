@@ -1,15 +1,15 @@
 """Sauvegarde quotidienne des bases SQLite vers un stockage distant, avec rclone.
 
 Programme séparé du contrôleur : son échec ne change rien à la chauffe. Chaque
-base est copiée, contrôlée, compressée, puis envoyée dans `jour/AAAA-MM-JJ/`.
-La première sauvegarde du mois est aussi gardée dans `mois/AAAA-MM/`. Le
-chiffrement est fait par le dépôt rclone (type `crypt`), pas ici.
+base est copiée, contrôlée, compressée, puis envoyée dans `version/<version>/`,
+où elle remplace la copie de la veille. Le chiffrement est fait par le dépôt
+rclone (type `crypt`), pas ici.
 
 Pendant la copie, SQLite bloque les écritures dans la base d'origine. Elle se
 fait donc par petits lots, pour que le contrôleur n'attende jamais longtemps.
 
-Les anciennes sauvegardes ne sont supprimées qu'après un envoi réussi, et
-d'après leur nombre, pas leur âge : une longue panne n'efface rien.
+Une mise à jour du logiciel change de dossier : la dernière copie faite par
+chaque version reste, pour pouvoir y revenir. Rien n'est jamais supprimé ici.
 """
 
 from __future__ import annotations
@@ -19,6 +19,7 @@ import gzip
 import json
 import logging
 import os
+import re
 import shutil
 import sqlite3
 import subprocess
@@ -29,7 +30,6 @@ from contextlib import closing
 from dataclasses import dataclass
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
-from zoneinfo import ZoneInfo
 
 from domotic.estimate import read_only
 
@@ -45,11 +45,9 @@ class BackupConfig:
     databases: tuple[Path, ...]
     remote: str
     rclone_config: Path
+    version_file: Path
     work_dir: Path
     status_file: Path
-    timezone: ZoneInfo
-    keep_days: int
-    keep_months: int
     alert_after: timedelta
     copy_pages: int
     copy_pause_s: float
@@ -62,11 +60,9 @@ def load_config(path: Path) -> BackupConfig:
         databases=tuple(Path(p) for p in raw["databases"]),
         remote=raw["remote"],
         rclone_config=Path(raw["rclone_config"]),
+        version_file=Path(raw["version_file"]),
         work_dir=Path(raw["work_dir"]),
         status_file=Path(raw["status_file"]),
-        timezone=ZoneInfo(raw["timezone"]),
-        keep_days=int(raw["keep_days"]),
-        keep_months=int(raw["keep_months"]),
         alert_after=timedelta(hours=raw["alert_after_h"]),
         copy_pages=int(raw["copy_pages"]),
         copy_pause_s=float(raw["copy_pause_s"]),
@@ -74,8 +70,8 @@ def load_config(path: Path) -> BackupConfig:
     )
     if not cfg.databases or len({p.name for p in cfg.databases}) < len(cfg.databases):
         raise ValueError("databases : au moins une base, et des noms de fichier distincts")
-    if min(cfg.keep_days, cfg.keep_months, cfg.copy_pages) < 1:
-        raise ValueError("keep_days, keep_months et copy_pages : au moins 1")
+    if cfg.copy_pages < 1:
+        raise ValueError("copy_pages : au moins 1")
     if not cfg.remote.endswith((":", "/")):
         raise ValueError("remote : doit finir par « : » ou « / »")
     return cfg
@@ -108,27 +104,26 @@ def _compress(source: Path, target: Path) -> None:
 # --- Envoi ------------------------------------------------------------------
 
 
-def _rclone(cfg: BackupConfig, *args: str) -> str:
+def _rclone(cfg: BackupConfig, *args: str) -> None:
     done = subprocess.run(["rclone", "--config", str(cfg.rclone_config), *args],
                           capture_output=True, text=True)
     if done.returncode:
         detail = done.stderr.strip().splitlines()[-1:] or [f"code {done.returncode}"]
         raise BackupError(f"rclone {args[0]} : {detail[0]}")
-    return done.stdout
 
 
-def _prune(cfg: BackupConfig, folder: str, keep: int) -> None:
-    # Les noms sont des dates : l'ordre des textes est celui du temps.
-    names = sorted(n.rstrip("/") for n in _rclone(cfg, "lsf", "--dirs-only", f"{cfg.remote}{folder}").splitlines())
-    for name in names[:-keep]:
-        log.info("suppression de %s/%s", folder, name)
-        _rclone(cfg, "purge", f"{cfg.remote}{folder}/{name}")
+def _version(path: Path) -> str:
+    """Version installée, écrite au déploiement : date et numéro du commit."""
+    version = path.read_text().strip()
+    # Un nom vide ou tronqué mélangerait les copies de plusieurs versions.
+    if not re.fullmatch(r"\d{4}-\d{2}-\d{2}_[0-9a-f]{7,40}", version):
+        raise BackupError(f"{path} : version illisible ({version!r})")
+    return version
 
 
-def run(cfg: BackupConfig, now: datetime) -> int:
+def run(cfg: BackupConfig) -> int:
     """Sauvegarde toutes les bases ; renvoie la taille envoyée, en octets."""
-    local = now.astimezone(cfg.timezone)
-    day, month = f"jour/{local:%Y-%m-%d}", f"mois/{local:%Y-%m}"
+    folder = f"{cfg.remote}version/{_version(cfg.version_file)}"
     cfg.work_dir.mkdir(parents=True, exist_ok=True)
     size = 0
     with tempfile.TemporaryDirectory(dir=cfg.work_dir) as tmp:
@@ -142,10 +137,7 @@ def run(cfg: BackupConfig, now: datetime) -> int:
             _compress(plain, packed)
             plain.unlink()
             size += packed.stat().st_size
-        _rclone(cfg, "copy", str(ready), f"{cfg.remote}{day}")
-        _rclone(cfg, "copy", "--ignore-existing", str(ready), f"{cfg.remote}{month}")
-    _prune(cfg, "jour", cfg.keep_days)
-    _prune(cfg, "mois", cfg.keep_months)
+        _rclone(cfg, "copy", str(ready), folder)
     return size
 
 
@@ -185,7 +177,7 @@ def _write_status(path: Path, status: Status) -> None:
 def run_and_record(cfg: BackupConfig, now: datetime) -> bool:
     """Un échec garde la date du dernier succès."""
     try:
-        size = run(cfg, now)
+        size = run(cfg)
     except (BackupError, OSError, sqlite3.Error) as exc:
         log.error("sauvegarde échouée : %s", exc)
         try:
