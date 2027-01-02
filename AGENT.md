@@ -126,3 +126,23 @@ complet.
   avance rapide, pour un travail en plusieurs étapes. Pas de commit de fusion.
 - Demander avant de pousser vers un dépôt distant ou de réécrire des commits
   déjà présents sur `main`.
+
+## Avant chaque push
+
+Le dépôt GitHub est **public** : ce qui est poussé doit être considéré comme
+divulgué, même supprimé ensuite. Avant chaque push vers GitHub, relire tout ce
+qui part, messages de commit compris, et pas seulement l'état final des fichiers :
+`git fetch origin`, puis `git log -p origin/main..main`.
+
+- **Bloquant** : jeton, mot de passe, clé privée, code PIN réel, `rclone.conf`,
+  identifiant ou code secret Google, configuration locale, base SQLite ; adresse
+  postale, coordonnées GPS, téléphone, adresse MAC, numéro de série, numéro de
+  compteur (PDL) ; relevés détaillés montrant quand la maison est vide.
+- **Accepté, ne pas le signaler à nouveau** : le code `042137` des tests, qui est
+  fictif ; le nom et l'adresse e-mail de l'auteur dans les commits ; les adresses
+  IP locales, noms de machines, modèles et firmwares.
+- En cas de doute ou de découverte : ne pas pousser, prévenir l'utilisateur sans
+  afficher la valeur. Un secret déjà commité doit être retiré de l'historique
+  non poussé, pas seulement du dernier commit. Déjà poussé, il doit être révoqué.
+- Dire à l'utilisateur ce qui a été vérifié. Cette relecture ne remplace pas son
+  accord pour pousser.
