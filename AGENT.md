@@ -46,7 +46,7 @@ Ensuite (v2), compteurs Zélec sur le Pi n°1 :
 - [x] Puissance du ballon : médiane de toutes les marches montantes (PLAN §7) : testée sur le portable
 - [x] La même, installée sur le Pi n°1 le 2027-01-02 ([docs/deploiement-pi.md](docs/deploiement-pi.md), §9)
 - [x] Couleur Tempo du lendemain demandée à partir de 11h (PLAN §10) : testée sur le portable
-- [ ] La même, installée sur le Pi n°1 ([docs/deploiement-pi.md](docs/deploiement-pi.md), §9)
+- [x] La même, installée sur le Pi n°1 le 2027-01-02 ([docs/deploiement-pi.md](docs/deploiement-pi.md), §9)
 
 Sauvegarde des données (PLAN §9) :
 
