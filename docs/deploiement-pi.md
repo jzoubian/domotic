@@ -313,6 +313,10 @@ Puis activer la commande (fait le 2026-12-20 à 19h57 ; les tests de l'étape 3 
 
 ## 11. Protéger le Shelly par un mot de passe
 
+Fait le 2027-01-02 vers 18h15. Vérifié par une marche forcée de 8 min, à 18h24 :
+commande sans mot de passe refusée (401), aucune erreur `shelly:`, consommation de la
+maison passée de 650 à 3100 W environ.
+
 Sans mot de passe, tout appareil du réseau local peut lancer la chauffe sans
 passer par le code de l'interface. **Installer le code et le fichier avant
 d'activer le mot de passe** : sinon les commandes sont refusées et le ballon ne

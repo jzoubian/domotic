@@ -65,7 +65,7 @@ Sauvegarde des données (PLAN §9) :
 Mot de passe du Shelly (PLAN §7) :
 
 - [x] Authentification du contrôleur : testée sur le portable, avec un faux Shelly
-- [ ] Installée sur le Pi n°1, mot de passe activé sur le Shelly ([docs/deploiement-pi.md](docs/deploiement-pi.md), §11)
+- [x] Installée sur le Pi n°1, mot de passe activé sur le Shelly le 2027-01-02, marche forcée vérifiée ([docs/deploiement-pi.md](docs/deploiement-pi.md), §11)
 
 Autres évolutions : PLAN §9.
 
