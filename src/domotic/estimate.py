@@ -17,9 +17,10 @@ Une journée de chauffe (de 6h à 6h) donne ainsi le temps de chauffe effectif,
 soleil et nuit. Si le thermostat n'a pas coupé avant la dernière ouverture du
 Shelly, le ballon aurait pu chauffer plus : ce temps est un minimum.
 
-La prévision du jour est la moyenne des dernières mesures valides. Le contrôleur
-en lit la puissance du ballon (`surplus.py`) ; le temps de chauffe prévu n'est
-qu'affiché.
+La puissance prévue du ballon est la médiane des marches montantes, de jour comme
+de nuit : elle n'exige pas que la coupure du thermostat soit identifiée. Le
+contrôleur la lit (`surplus.py`). Le temps de chauffe prévu, moyenne des
+dernières mesures valides, n'est qu'affiché.
 
 `measure_day` et `predict` sont pures ; `run` lit et écrit les bases.
 """
@@ -236,20 +237,15 @@ def measure_day(day: date, load: list[Sample], closed: list[Period], heater: Par
     return HeatingDay(day, solar, night, full, thermostat=cut, heater_power_w=night_power, house_load_w=night_house)
 
 
-def predict(day: date, measured: list[HeatingDay], cfg: EstimateConfig) -> Prediction:
-    """Moyenne des dernières mesures valides, chaque grandeur ayant les siennes."""
+def predict(day: date, measured: list[HeatingDay], steps: list[float], cfg: EstimateConfig) -> Prediction:
+    """Puissance : médiane de `steps`, les marches montantes récentes. Temps de chauffe : moyenne des dernières mesures."""
     recent = sorted((d for d in measured if timedelta(0) < day - d.day <= timedelta(days=cfg.max_age_days)),
                     key=lambda d: d.day, reverse=True)
-
-    def mean(values: list[float]) -> float | None:
-        return statistics.fmean(values) if values else None
-
     heating_days = [d for d in recent if d.total is not None][:cfg.average_count]
-    heating_s = mean([d.total.total_seconds() for d in heating_days])
     return Prediction(
         day,
-        heater_power_w=mean([d.heater_power_w for d in recent if d.heater_power_w is not None][:cfg.average_count]),
-        heating=None if heating_s is None else timedelta(seconds=heating_s),
+        heater_power_w=statistics.median(steps) if steps else None,
+        heating=sum((d.total for d in heating_days), timedelta()) / len(heating_days) if heating_days else None,
         at_least=any(not d.full for d in heating_days),
     )
 
@@ -316,7 +312,7 @@ def run(cfg: EstimateConfig, now: datetime) -> Prediction:
     steps = [w for _, load, closed in days for w in heater_steps(load, closed, heater)]
     power_w = statistics.median(steps) if steps else heater.heater_power_w
     measured = [measure_day(day, load, closed, heater, cfg, power_w) for day, load, closed in days]
-    prediction = predict(today_start.astimezone(heater.timezone).date(), measured, cfg)
+    prediction = predict(today_start.astimezone(heater.timezone).date(), measured, steps, cfg)
     _save(cfg, ctrl, now, measured, prediction)
     return prediction
 

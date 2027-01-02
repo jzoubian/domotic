@@ -96,7 +96,7 @@ class Metering:
     consumption: Meter
     production: Meter
     estimates: list[DayEstimate]  # du plus ancien au plus récent
-    heater_power_w: float  # mesurée la nuit, ou celle du réglage en attendant
+    heater_power_w: float  # prévue à 6h d'après les mesures, ou celle du réglage en attendant
     power_measured: bool
     error: str | None = None
 

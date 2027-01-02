@@ -177,10 +177,12 @@ Prix en centimes d'euro par kWh : achat TTC relevé le 2026-12-20, rachat à 10,
 | Maison | Médiane de la consommation dans l'heure qui précède la fermeture |
 | Début de la chauffe | Marche montante de la taille du ballon à la fermeture du Shelly. Sans elle, le ballon est déjà chaud si la consommation est trop faible pour le contenir ; sinon le début est brouillé |
 | Coupure du thermostat | Seule marche descendante de la taille du ballon (à 15 % près), au plus `max_heating_min` (195 min) après la fermeture, et qui n'est pas la fin d'un appareil démarré pendant la chauffe |
-| Puissance du ballon | Moyenne des deux marches, **la nuit seulement**. Pour reconnaître les marches : médiane de celles des 30 derniers jours |
+| Puissance du ballon | Médiane des marches montantes des 30 derniers jours, chauffes solaires comprises ; elle sert au seuil et à reconnaître les marches. Seules comptent celles à 30 % près de `heater_power_w`. Dans le tableau par jour : moyenne des deux marches de la nuit |
 | Temps de chauffe effectif | Soleil et nuit séparés, puis additionnés, de 6h à 6h |
 
-Chaque jour à 6h, la prévision est la moyenne des 5 dernières mesures valides de moins de 30 jours. Des mesures plutôt que des jours : quand le soleil suffit, il n'y a pas de chauffe de nuit, donc pas de mesure de puissance ce jour-là.
+Chaque jour à 6h, le temps de chauffe prévu est la moyenne des 5 dernières mesures valides de moins de 30 jours.
+
+**Puissance : toutes les marches montantes (décision du 2027-01-02).** Elle était la moyenne des 5 dernières nuits dont la coupure du thermostat était identifiée : 2 points en 3 nuits. Chaque fermeture du Shelly donne une marche, même si la suite est brouillée. La médiane écarte les marches faussées par un autre appareil. Premières marches : 2456, 2122 (au soleil) et 2337 W.
 
 **Des marches, pas un niveau (décision du 2027-01-02).** La première méthode comparait la consommation à celle de la maison avant la chauffe. Or la voiture en charge tire 2,3 kW, presque autant que le ballon (2,4 kW), et un lave-vaisselle ajoute un pic d'une vingtaine de minutes. Nuit du 31/12 : voiture branchée de 22h09 à 5h27, ballon coupé à 3h46.
 

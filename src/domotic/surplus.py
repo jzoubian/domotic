@@ -69,7 +69,7 @@ def measure(load: list[Sample], solar: list[Sample], closed: list[tuple[datetime
 
 
 def heater_power_w(cfg: Config) -> float:
-    """Puissance du ballon : dernière prévision de 6h (mesurée la nuit), sinon le réglage."""
+    """Puissance du ballon : dernière prévision de 6h, sinon le réglage."""
     try:
         with closing(read_only(cfg.estimate_store)) as db:
             row = db.execute("SELECT heater_power_w FROM prediction WHERE heater_power_w IS NOT NULL"

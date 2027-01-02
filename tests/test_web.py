@@ -319,7 +319,7 @@ def store_estimate(path, now, **changes):
     measured = estimate.HeatingDay(today - timedelta(days=1), timedelta(minutes=95), timedelta(minutes=30),
                                    heater_power_w=2650, house_load_w=210, **changes)
     zelec.open_store(cfg.zelec_store).close()
-    estimate._save(cfg, ctrl, now, [measured], estimate.predict(today, [measured], cfg))
+    estimate._save(cfg, ctrl, now, [measured], estimate.predict(today, [measured], [2650], cfg))
 
 
 def test_forecast_is_shown_next_to_the_settings_in_force(site):

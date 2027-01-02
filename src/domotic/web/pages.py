@@ -362,7 +362,7 @@ def _forecast(cfg: Config, snap: Snapshot, now: datetime) -> str:
         "Excédent minimal : production moins consommation de la maison à partir de laquelle chauffer "
         f"coûte moins cher qu'en heures creuses.</p>{late}"
         + _rows([
-            ("Puissance du ballon, mesurée la nuit",
+            ("Puissance du ballon, médiane des mesures",
              f"{_optional_watts(current.predicted_power_w)} (réglage {_watts(p.heater_power_w)})"),
             ("Excédent minimal, jour bleu", _optional_watts(p.required_surplus_w(Tempo.BLUE, _heater_power(cfg, snap)))),
             ("Excédent minimal, jour blanc", _optional_watts(p.required_surplus_w(Tempo.WHITE, _heater_power(cfg, snap)))),

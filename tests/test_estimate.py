@@ -149,20 +149,35 @@ def test_unwired_meter_is_not_a_tank_already_hot():
     assert d.total is None and "muet" in d.note
 
 
-def day(n, total_min=None, full=True, power=None, house=None):
+def day(n, total_min=None, full=True):
     return HeatingDay(date(2026, 12, n), None if total_min is None else timedelta(), 
-                      None if total_min is None else timedelta(minutes=total_min), full, None, power, house)
+                      None if total_min is None else timedelta(minutes=total_min), full)
 
 
 def test_prediction_averages_the_last_valid_measurements():
-    measured = [day(1, 999, power=9999, house=999)] + [day(n, 100 + n, power=2700, house=200 + n) for n in range(10, 15)]
-    measured += [day(15, 60, full=True), day(16)]  # chauffe au soleil sans mesure de nuit, puis absence
-    p = predict(date(2026, 12, 17), measured, CFG)
+    measured = [day(1, 999)] + [day(n, 100 + n) for n in range(10, 15)]
+    measured += [day(15, 60, full=True), day(16)]  # puis absence
+    p = predict(date(2026, 12, 17), measured, [], CFG)
     assert minutes(p.heating) == pytest.approx((60 + 114 + 113 + 112 + 111) / 5)
-    assert p.heater_power_w == 2700
+    assert p.heater_power_w is None  # aucune marche : le contrôleur garde la valeur précédente
     assert not p.at_least
-    assert predict(date(2026, 12, 17), measured + [day(16, 180, full=False)], CFG).at_least
-    assert predict(date(2027, 3, 1), measured, CFG).heating is None  # trop ancien
+    assert predict(date(2026, 12, 17), measured + [day(16, 180, full=False)], [], CFG).at_least
+    assert predict(date(2027, 3, 1), measured, [], CFG).heating is None  # trop ancien
+
+
+def test_power_is_the_median_of_every_rise_even_when_the_cut_is_unknown():
+    # Chauffe solaire ; nuit dont la coupure est ambiguë (voiture) ; four allumé à la fermeture du Shelly.
+    sun, night, oven = (at(9), at(11)), (at(1, 48, 27), at(5, 50, 27)), (at(14), at(15))
+
+    def house(ts):
+        return 3200 if at(22) <= ts < at(3, 30, 27) else 1300 if at(14) <= ts < at(14, 30) else 900
+
+    closed = [sun, oven, night]
+    load = consumption([sun, oven, (night[0], at(4, 30, 27))], power_w=2400, house_w=house)
+    assert measure_day(DAY, load, closed, HEATER, CFG, 2400).heater_power_w is None
+    steps = estimate.heater_steps(load, closed, HEATER)
+    assert len(steps) == 3 and max(steps) > 2700  # celle du four est faussée
+    assert predict(date(2026, 12, 27), [], steps, CFG).heater_power_w == pytest.approx(2400, abs=60)
 
 
 @pytest.fixture
