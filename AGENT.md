@@ -51,7 +51,8 @@ Ensuite (v2), compteurs Zélec sur le Pi n°1 :
 Historique sur plusieurs années (PLAN §9) :
 
 - [x] Bilan d'énergie par jour et page Historique : testés sur le portable, avec une copie des bases du Pi et trois ans simulés
-- [ ] Les mêmes, installés sur le Pi n°1 ([docs/deploiement-pi.md](docs/deploiement-pi.md), §9)
+- [x] Les mêmes, installés sur le Pi n°1 le 2027-01-02, 13 journées reprises ([docs/deploiement-pi.md](docs/deploiement-pi.md), §9)
+- [ ] Premier bilan automatique (6h) vérifié
 
 Sauvegarde des données (PLAN §9) :
 
