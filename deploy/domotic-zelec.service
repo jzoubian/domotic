@@ -14,7 +14,7 @@ RestartSec=30
 # Même utilisateur et même dossier que domotic.service : StateDirectory ne change pas le propriétaire.
 StateDirectory=domotic
 ProtectSystem=strict
-InaccessiblePaths=-/etc/domotic/enphase.token
+InaccessiblePaths=-/etc/domotic/enphase.token -/etc/domotic/shelly.password
 ProtectHome=true
 PrivateTmp=true
 NoNewPrivileges=true

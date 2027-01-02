@@ -58,7 +58,7 @@ flowchart LR
 | Panne | Effet | Secours |
 |---|---|---|
 | Internet ou serveur NTP, plus de 30 min | Plus de chauffe automatique, nuit comprise | Marche forcée dans l'interface (4 h, à renouveler) |
-| Contrôleur arrêté, Pi ou réseau local en panne | Le Shelly se rouvre seul en 5 min au plus (chien de garde, §7) | Interface web locale du Shelly, si le réseau marche |
+| Contrôleur arrêté, Pi ou réseau local en panne | Le Shelly se rouvre seul en 5 min au plus (chien de garde, §7) | Interface web locale du Shelly (avec son mot de passe), si le réseau marche |
 | Shelly en panne | Aucune chauffe | Sélecteur du contacteur sur « 1 » |
 
 **Le sélecteur est le seul secours indépendant de tout le reste.** Il fonctionne de nouveau depuis que le Smartbee est débranché (2026-12-20) ; le test n° 8 (§8) le vérifiera en charge.
@@ -111,6 +111,7 @@ Durée estimée : environ 1 h, **hors tension**.
 - Les paramètres (seuils, plages horaires, adresses IP) sont dans un fichier de configuration versionné. Chaque ligne du journal est enregistrée avec la version des paramètres utilisés.
 - **En cas de doute, le contrôleur ouvre le Shelly.** S'il ne peut pas vérifier l'heure, il ne chauffe plus du tout. S'il ne peut pas lire les compteurs Zélec ou connaître la couleur Tempo, il renonce seulement à la chauffe solaire. Seule la marche forcée passe outre.
 - **Chien de garde :** chaque commande de fermeture est envoyée avec une minuterie de réouverture automatique (`Switch.Set?id=0&on=true&toggle_after=300`), renouvelée à chaque passage de la boucle. Si le contrôleur s'arrête, le Shelly se rouvre seul au bout de 5 minutes.
+- **Mot de passe du Shelly (décision du 2027-01-02) :** sans lui, tout appareil du réseau local pourrait lancer la chauffe sans le code de l'interface. Le contrôleur s'authentifie (digest SHA-256) quand le Shelly l'exige. Un mot de passe faux ou absent empêche toute chauffe ; l'erreur `shelly:` est journalisée à chaque cycle. Le trafic reste en HTTP : cela n'arrête pas quelqu'un qui intercepte les échanges. Mise en place : [docs/deploiement-pi.md](docs/deploiement-pi.md), §11.
 
 ### Entrées et sortie
 

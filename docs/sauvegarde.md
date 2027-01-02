@@ -36,7 +36,8 @@ La version est le commit du dépôt git installé sur le Pi
 - **Réglages** : `/etc/domotic/backup.toml`, d'après
   [backup.example.toml](../config/backup.example.toml).
 
-Les sauvegardes ne contiennent ni le jeton Enphase ni le code de l'interface.
+Les sauvegardes ne contiennent ni le jeton Enphase, ni le mot de passe du
+Shelly, ni le code de l'interface.
 Elles contiennent les configurations du contrôleur et des compteurs (tables `config`).
 
 ## 2. Ce qu'il faut garder hors du Pi
@@ -47,6 +48,7 @@ Dans un gestionnaire de mots de passe :
    définitivement illisibles.
 2. L'identifiant client Google et son code secret (§3). Avec l'accès restreint
    choisi ici, `rclone` ne retrouve ses fichiers qu'avec le même identifiant.
+3. Le mot de passe du Shelly ([déploiement, §11](deploiement-pi.md)).
 
 ## 3. Autoriser l'accès au Drive (portable)
 

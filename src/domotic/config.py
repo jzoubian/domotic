@@ -34,6 +34,7 @@ class Config:
     shelly_host: str
     shelly_channel: int
     shelly_watchdog_s: int
+    shelly_password_file: Path | None  # None : Shelly sans mot de passe
     heater: Params
     dry_run: bool
     period_s: float
@@ -103,6 +104,7 @@ def parse(text: str, path: Path) -> Config:
         shelly_host=shelly["host"],
         shelly_channel=int(shelly["channel"]),
         shelly_watchdog_s=int(shelly["watchdog_s"]),
+        shelly_password_file=Path(shelly["password_file"]) if "password_file" in shelly else None,
         heater=Params(
             heater_power_w=float(wh["heater_power_w"]),
             hysteresis_w=float(wh["hysteresis_w"]),

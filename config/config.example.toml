@@ -49,6 +49,7 @@ max_on_h = 4               # heures : durée maximale d'une chauffe forcée
 host = "192.168.1.248"                     # Shelly Pro 1, en Ethernet
 channel = 0
 watchdog_s = 300                           # le Shelly se rouvre seul s'il n'est pas relancé
+password_file = "/etc/domotic/shelly.password"  # lu seulement si le Shelly exige un mot de passe ; facultatif
 
 [water_heater]
 # Seuils d'excédent (production - maison) calculés d'après les prix (PLAN §7) :

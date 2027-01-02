@@ -1,12 +1,15 @@
 """Analyse des réponses des équipements (données réelles relevées le 06/12/2026)."""
 
 import base64
+import hashlib
 import json
+import re
 import socket
 import struct
 import threading
 import time
 from datetime import date, datetime, timezone
+from http.server import BaseHTTPRequestHandler, HTTPServer
 from pathlib import Path
 
 import pytest
@@ -57,6 +60,69 @@ def test_tempo_parsing():
 def test_shelly_watchdog_only_on_closing():
     assert shelly.switch_url("h", 0, True, 300) == "http://h/rpc/Switch.Set?id=0&on=true&toggle_after=300"
     assert shelly.switch_url("h", 0, False, 300) == "http://h/rpc/Switch.Set?id=0&on=false"
+
+
+def test_digest_matches_the_rfc_7616_example():
+    # Exemple SHA-256 du RFC 7616, §3.9.1.
+    header = shelly.digest_header(
+        'Digest realm="http-auth@example.org", qop="auth, auth-int", algorithm=SHA-256, '
+        'nonce="7ypf/xlj9XXwfDPEoM4URrv/xwf94BcCAzFZH4GiTo0v", opaque="FQhe/qaU925kfnzjCev0ciny7QMkPqMAFRtzCUYo5tdS"',
+        "Mufasa", "Circle of Life", "GET", "/dir/index.html", "f2/wE4q74E6zIJEtWaHKaf5wv/H5QzzpXusqGemxURZJ")
+    assert 'response="753927fa0e85d155564e2e272a28d1802ca10daf4496794697cf8db5856cb6c1"' in header
+
+
+@pytest.fixture
+def locked_shelly():
+    """Shelly protégé par le mot de passe « secret » ; donne son adresse et les commandes exécutées."""
+    executed = []
+
+    def sha256(text):
+        return hashlib.sha256(text.encode()).hexdigest()
+
+    class Handler(BaseHTTPRequestHandler):
+        def do_GET(self):
+            sent = dict(re.findall(r'(\w+)="?([^",]+)"?', self.headers.get("Authorization", "")))
+            ha1, ha2 = sha256("admin:shellypro1-test:secret"), sha256(f"GET:{self.path}")
+            expected = sha256(f"{ha1}:n0nce:{sent.get('nc')}:{sent.get('cnonce')}:auth:{ha2}")
+            ok = sent.get("response") == expected
+            self.send_response(200 if ok else 401)
+            if ok:
+                executed.append(self.path)
+            else:
+                self.send_header("WWW-Authenticate",
+                                 'Digest qop="auth", realm="shellypro1-test", nonce="n0nce", algorithm=SHA-256')
+            self.end_headers()
+            self.wfile.write(b'{"was_on": false}' if ok else b"")
+
+        def log_message(self, *_):
+            pass
+
+    server = HTTPServer(("127.0.0.1", 0), Handler)
+    threading.Thread(target=server.serve_forever, daemon=True).start()
+    yield f"127.0.0.1:{server.server_port}", executed
+    server.shutdown()
+    server.server_close()
+
+
+def test_locked_shelly_closes_with_its_watchdog(locked_shelly, tmp_path):
+    host, executed = locked_shelly
+    password = tmp_path / "shelly.password"
+    password.write_text("secret\n")
+    assert shelly.set_switch(host, 0, True, 300, 5, password) == {"was_on": False}
+    assert executed == ["/rpc/Switch.Set?id=0&on=true&toggle_after=300"]
+
+
+def test_locked_shelly_refuses_a_wrong_or_missing_password(locked_shelly, tmp_path):
+    host, executed = locked_shelly
+    password = tmp_path / "shelly.password"
+    with pytest.raises(PermissionError, match="password_file"):
+        shelly.set_switch(host, 0, True, 300, 5)
+    with pytest.raises(FileNotFoundError):
+        shelly.set_switch(host, 0, True, 300, 5, password)
+    password.write_text("faux")
+    with pytest.raises(PermissionError, match="refusé"):
+        shelly.set_switch(host, 0, True, 300, 5, password)
+    assert executed == []
 
 
 def test_example_config_loads():

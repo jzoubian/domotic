@@ -22,6 +22,7 @@ l'identique, par exemple après une panne de carte SD.
 | `/opt/domotic` | Code et environnement `.venv` (propriétaire `zoubian`) |
 | `/etc/domotic/controller/config.toml` | Configuration active. Modifiable depuis l'[interface web](interface-web.md), qui s'installe ensuite |
 | `/etc/domotic/enphase.token` | Jeton Enphase, lisible par `domotic` seulement (mode 600) |
+| `/etc/domotic/shelly.password` | Mot de passe du Shelly, lisible par `domotic` seulement (mode 600) (§11) |
 | `/var/lib/domotic/journal.sqlite` | Mesures et décisions, créé par le service |
 | `/etc/systemd/system/domotic.service` | Service, lancé sous l'utilisateur système `domotic` |
 
@@ -310,7 +311,81 @@ Puis activer la commande (fait le 2026-12-20 à 19h57 ; les tests de l'étape 3 
    `systemctl stop` ne teste pas le chien de garde : le contrôleur ouvre
    lui-même le Shelly en s'arrêtant.
 
-## 11. Problèmes rencontrés
+## 11. Protéger le Shelly par un mot de passe
+
+Sans mot de passe, tout appareil du réseau local peut lancer la chauffe sans
+passer par le code de l'interface. **Installer le code et le fichier avant
+d'activer le mot de passe** : sinon les commandes sont refusées et le ballon ne
+chauffe plus, nuit comprise. Le faire hors d'une chauffe et avant 22h, car le
+redémarrage ouvre le Shelly.
+
+**1. Créer le mot de passe (portable)** et l'enregistrer dans le gestionnaire de
+mots de passe : il sert aussi à ouvrir l'interface du Shelly quand le Pi est en panne.
+
+```bash
+python3 -c 'import secrets; print(secrets.token_hex(16))'
+```
+
+**2. Mettre à jour le code**, sans redémarrer : sauvegarde, `git push` et
+`uv sync` du §9. Aucune dépendance nouvelle.
+
+**3. Déposer le mot de passe (Pi).** `read -rs` ne l'affiche pas et ne le laisse
+pas dans l'historique :
+
+```bash
+read -rs PW        # coller le mot de passe, puis Entrée
+printf '%s\n' "$PW" | sudo install -m 600 -o domotic /dev/stdin /etc/domotic/shelly.password; unset PW
+sudo -u domotic wc -c /etc/domotic/shelly.password    # 33
+```
+
+**4. Configurer et redémarrer (Pi).** Dans la section `[shelly]` de
+`/etc/domotic/controller/config.toml`, ajouter :
+
+```toml
+password_file = "/etc/domotic/shelly.password"
+```
+
+Puis recopier les services, qui cachent ce fichier aux autres programmes :
+
+```bash
+cd /opt/domotic
+sudo cp deploy/domotic-{web,zelec,estimate,backup}.service /etc/systemd/system/
+sudo systemctl daemon-reload
+sudo systemctl restart domotic domotic-web domotic-zelec
+```
+
+Attendre deux minutes et vérifier que la colonne `error` (requête du §8) ne
+contient pas `shelly:`. À ce stade, le Shelly n'a pas encore de mot de passe.
+
+**5. Activer le mot de passe.** Dans `http://192.168.1.248`, *Settings* →
+*Authentication* : activer et coller le mot de passe.
+
+**6. Vérifier.** La première commande doit répondre 401, la seconde donner l'état
+du Shelly après saisie du mot de passe :
+
+```bash
+curl -i "http://192.168.1.248/rpc/Switch.GetStatus?id=0"
+curl --digest -u admin "http://192.168.1.248/rpc/Switch.GetStatus?id=0"
+```
+
+Attendre deux minutes : toujours pas d'erreur `shelly:` dans le journal. Lancer
+ensuite une marche forcée depuis l'interface, constater la fermeture du Shelly
+(`"output": true`), puis revenir en automatique. Contrôler le lendemain la chauffe de nuit.
+
+**Revenir en arrière** : désactiver l'authentification au même endroit. Le
+contrôleur continue sans changement, `password_file` peut rester.
+
+**Changer le mot de passe** : refaire l'étape 3, puis aussitôt le changer dans
+le Shelly. Le fichier est relu à chaque commande, sans redémarrage.
+
+**Mot de passe perdu** : il est lisible sur le Pi,
+`sudo cat /etc/domotic/shelly.password`. Sinon, réinitialiser le Shelly (voir sa
+notice) et refaire sa configuration (§10).
+
+**Firmware 2.0 ou plus** : ne pas l'installer sans revoir `shelly.py`. Il limite
+le nombre de `nonce` en cours, alors que le contrôleur en demande un par commande.
+
+## 12. Problèmes rencontrés
 
 | Symptôme | Solution |
 |---|---|

@@ -62,6 +62,11 @@ Sauvegarde des données (PLAN §9) :
 - [x] Une seule copie, plus une par version du logiciel (PLAN §9) : testée sur le portable
 - [x] La même, installée sur le Pi n°1 le 2027-01-02, copies relues sur le portable ([docs/deploiement-pi.md](docs/deploiement-pi.md), §9)
 
+Mot de passe du Shelly (PLAN §7) :
+
+- [x] Authentification du contrôleur : testée sur le portable, avec un faux Shelly
+- [ ] Installée sur le Pi n°1, mot de passe activé sur le Shelly ([docs/deploiement-pi.md](docs/deploiement-pi.md), §11)
+
 Autres évolutions : PLAN §9.
 
 **Tenue du statut**
@@ -84,7 +89,7 @@ Autres évolutions : PLAN §9.
 - Demander avant toute action sur l'installation réelle : passer
   `dry_run = false`, commander le Shelly, modifier ou redémarrer le Pi. La
   lecture seule (`journalctl`, `sqlite3 -readonly`) est libre.
-- Ne jamais versionner ni afficher le jeton Enphase.
+- Ne jamais versionner ni afficher le jeton Enphase ni le mot de passe du Shelly.
 
 ## Code
 

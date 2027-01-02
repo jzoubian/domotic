@@ -141,8 +141,11 @@ remonte sur les plages précédentes si elle ne suffit pas. Garder
 2. **Raison `heure non vérifiée (NTP)`** : Internet ou le serveur NTP sont
    en panne. Lancer une **marche forcée** depuis l'interface (4 h, à
    renouveler), puis rétablir l'accès à Internet.
-3. **Erreurs `shelly:`** : le Shelly est injoignable. Vérifier qu'il répond,
-   `curl http://192.168.1.248/rpc/Switch.GetStatus?id=0`, et son alimentation.
+3. **Erreurs `shelly:`** : la commande n'arrive pas. `mot de passe` dans le
+   message : le fichier du Pi et le Shelly ne concordent pas
+   ([déploiement, §11](deploiement-pi.md)). Sinon, vérifier que le Shelly répond,
+   `curl http://192.168.1.248/rpc/Shelly.GetDeviceInfo` (sans mot de passe), et
+   son alimentation.
 4. **Raison `arrêt forcé`** sans demande : vérifier `manual.json` (colonne
    `error`), puis revenir en automatique dans l'interface.
 5. **Plus rien dans le journal** : le contrôleur est arrêté ou le Pi en panne.

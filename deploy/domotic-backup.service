@@ -18,7 +18,7 @@ IOSchedulingClass=idle
 # Seul dossier accessible en écriture : /var/lib/domotic-backup.
 StateDirectory=domotic-backup
 ProtectSystem=strict
-InaccessiblePaths=-/etc/domotic/enphase.token -/etc/domotic/web.pin
+InaccessiblePaths=-/etc/domotic/enphase.token -/etc/domotic/shelly.password -/etc/domotic/web.pin
 ProtectHome=true
 PrivateTmp=true
 NoNewPrivileges=true

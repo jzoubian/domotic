@@ -85,7 +85,8 @@ class _ConfigWatch:
 
 
 def _actuate(cfg: config_mod.Config, on: bool) -> None:
-    shelly.set_switch(cfg.shelly_host, cfg.shelly_channel, on, cfg.shelly_watchdog_s, cfg.http_timeout_s)
+    shelly.set_switch(cfg.shelly_host, cfg.shelly_channel, on, cfg.shelly_watchdog_s, cfg.http_timeout_s,
+                      cfg.shelly_password_file)
 
 
 def _manual(cfg: config_mod.Config, now: datetime) -> tuple[Manual | None, str | None]:

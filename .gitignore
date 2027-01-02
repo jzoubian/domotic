@@ -5,6 +5,7 @@ __pycache__/
 .direnv/
 # Secrets et données locales : jamais versionnés
 *.token
+*.password
 config.toml
 *.sqlite
 *.pin
