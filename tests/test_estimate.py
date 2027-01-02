@@ -84,6 +84,22 @@ def test_tank_already_hot_heats_zero_minutes_and_says_nothing_of_the_power():
     assert d.heater_power_w is None and d.house_load_w == pytest.approx(250, abs=25)
 
 
+def test_appliance_stopping_during_the_night_is_not_the_thermostat():
+    # Nuit du 31/12/2026 : 2,6 kW d'autres appareils, arrêtés à 3h50 ; le ballon chauffe jusqu'à 5h25.
+    house = lambda ts: 3450 if ts < at(3, 50, 27) else 850
+    run = (at(1, 48, 27), at(5, 50, 27))
+    d = measure_day(DAY, consumption([(run[0], at(5, 25, 27))], power_w=2400, house_w=house), [run], HEATER, CFG)
+    assert minutes(d.night) == pytest.approx(217, abs=2)
+    assert d.full and abs(d.thermostat - at(5, 25, 27)) <= 2 * MINUTE
+    assert d.heater_power_w == pytest.approx(2400, abs=40)
+
+
+def test_busy_house_that_could_hide_the_cut_never_proves_it():
+    house = lambda ts: 3450
+    run = (at(2, 50, 27), at(5, 50, 27))
+    assert not measure_day(DAY, consumption([(run[0], at(4, 0, 27))], house_w=house), [run], HEATER, CFG).full
+
+
 def test_restless_house_before_the_night_gives_no_power():
     # Lave-vaisselle par à-coups de 2 kW dans l'heure qui précède.
     house = lambda ts: 2250 if at(2, 0, 27) <= ts < at(2, 50, 27) and ts.minute % 10 < 3 else 250

@@ -23,14 +23,10 @@ from pathlib import Path
 
 from domotic import zelec
 from domotic.config import Config
-from domotic.estimate import read_only
+from domotic.estimate import HEATING_SHARE, read_only
 from domotic.journal import closed_periods
 from domotic.water_heater import Surplus
 from domotic.zelec import Sample
-
-# Part de la puissance du ballon sous laquelle un relevé exclut qu'il chauffe. La
-# marge couvre l'incertitude sur cette puissance et l'arrondi à l'impulsion (60 W sur 1 min).
-_HEATING_SHARE = 0.75
 
 
 class SurplusError(Exception):
@@ -62,7 +58,7 @@ def measure(load: list[Sample], solar: list[Sample], closed: list[tuple[datetime
     kept, house = [], []
     for s in consumed:
         if any(start <= s.start and s.end <= end for start, end in closed):
-            heating = s.watts >= _HEATING_SHARE * heater_power_w
+            heating = s.watts >= HEATING_SHARE * heater_power_w
             kept.append(s)
             house.append(max(0.0, s.watts - heater_power_w) if heating else s.watts)
         elif not any(s.start < end and start < s.end for start, end in closed):

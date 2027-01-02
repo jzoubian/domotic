@@ -7,7 +7,9 @@ fermeture (lue dans le journal du contrôleur) :
 
 - maison : consommation dans l'heure qui précède, Shelly ouvert ;
 - le ballon chauffe quand la consommation dépasse la maison d'au moins la moitié
-  de sa puissance nominale ;
+  de sa puissance nominale, ou reste assez forte pour le contenir : un gros
+  appareil qui s'arrête pendant la chauffe ne doit pas passer pour le thermostat.
+  Le doute allonge donc la chauffe estimée, jamais l'inverse ;
 - puissance du ballon : écart moyen pendant la chauffe, la nuit seulement, quand
   la maison est assez calme pour que l'écart vienne du ballon.
 
@@ -45,6 +47,9 @@ Period = tuple[datetime, datetime]
 
 _MIN_HOUSE_SAMPLES = 10  # en dessous, on garde la mesure de la fermeture précédente
 _SMOOTHING = 5  # relevés : une bouilloire ne doit pas passer pour le ballon
+# Part de la puissance du ballon sous laquelle un relevé exclut qu'il chauffe. La
+# marge couvre l'incertitude sur cette puissance et l'arrondi à l'impulsion (60 W sur 1 min).
+HEATING_SHARE = 0.75
 _SHORTEST_RUN = timedelta(minutes=3)  # plus court : aucun relevé entièrement dedans
 
 
@@ -141,7 +146,11 @@ def _before(alone: list[Sample], start: datetime, cfg: EstimateConfig) -> list[f
 
 def _heating(inside: list[Sample], base: float, heater: Params) -> list[bool]:
     """Le ballon chauffe-t-il pendant chacun de ces relevés, pris Shelly fermé ?"""
-    return _smooth([s.watts - base >= heater.heater_power_w / 2 for s in inside])
+    return _smooth([_above_house(s, base, heater) or s.watts >= HEATING_SHARE * heater.heater_power_w for s in inside])
+
+
+def _above_house(s: Sample, base: float, heater: Params) -> bool:
+    return s.watts - base >= heater.heater_power_w / 2
 
 
 def measure_day(day: date, load: list[Sample], closed: list[Period], heater: Params, cfg: EstimateConfig) -> HeatingDay:
@@ -177,7 +186,7 @@ def measure_day(day: date, load: list[Sample], closed: list[Period], heater: Par
             night += heated
             if _spread(house) <= cfg.max_house_spread_w:
                 night_house = house
-                night_excess += [s.watts - base for s, on in zip(inside, flags) if on]
+                night_excess += [s.watts - base for s, on in zip(inside, flags) if on and _above_house(s, base, heater)]
                 night_heating += heated
         else:
             solar += heated

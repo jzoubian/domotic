@@ -175,12 +175,14 @@ Prix en centimes d'euro par kWh : achat TTC relevé le 2026-12-20, rachat à 10,
 | Grandeur | Méthode |
 |---|---|
 | Maison | Consommation dans l'heure qui précède la fermeture, Shelly ouvert (moyenne de la moitié centrale des relevés, insensible aux pointes) |
-| Le ballon chauffe | Shelly fermé, et consommation supérieure à la maison d'au moins la moitié de `heater_power_w`, lissée sur 5 min |
+| Le ballon chauffe | Shelly fermé, et consommation supérieure à la maison d'au moins la moitié de `heater_power_w`, ou restée assez forte pour contenir le ballon (75 % de `heater_power_w`), lissée sur 5 min |
 | Coupure du thermostat | Le ballon ne chauffe plus alors que le Shelly est encore fermé |
 | Puissance du ballon | Écart moyen pendant la chauffe, **la nuit seulement** ; écarté si la maison varie de plus de `max_house_spread_w` avant la chauffe |
 | Temps de chauffe effectif | Soleil et nuit séparés, puis additionnés, de 6h à 6h |
 
 Chaque jour à 6h, la prévision est la moyenne des 5 dernières mesures valides de moins de 30 jours. Des mesures plutôt que des jours : quand le soleil suffit, il n'y a pas de chauffe de nuit, donc pas de mesure de puissance ce jour-là.
+
+**Fausse coupure corrigée le 2027-01-02.** Dans la nuit du 31/12 au 01/01, un appareil d'environ 2,5 kW, en marche avant la chauffe, s'est arrêté vers 3h50 : l'estimation y voyait la coupure du thermostat, qui n'a eu lieu qu'à 5h27 (besoin de 5h37, et non 3h52). Une coupure n'est plus retenue que si la consommation devient trop faible pour contenir le ballon.
 
 Un biais à connaître avant d'appliquer le temps de chauffe prévu : **il ne peut que baisser.** Si le Shelly s'ouvre avant la coupure du thermostat, on mesure la durée commandée et non le besoin ; la prévision est alors affichée « au moins ». Appliquée telle quelle, elle réduirait la chauffe jour après jour : il faudra une marge, ou des nuits menées jusqu'à la coupure.
 
