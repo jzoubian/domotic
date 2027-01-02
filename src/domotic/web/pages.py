@@ -623,7 +623,10 @@ def _tempo(cfg: Config, snap: Snapshot, now: datetime) -> str:
         f"<section><h2>Couleurs</h2>{_tempo_pair(snap, today)}{_rows(rows)}"
         f"{_failure_note(snap.tempo_failure, now, tz)}</section>"
         + _season(cfg, snap, today)
-        + _config_card(TEMPO, cfg, [("Source", cfg.tempo_url.split("/")[2])])
+        + _config_card(TEMPO, cfg, [
+            ("Source", cfg.tempo_url.split("/")[2]),
+            ("Couleur de demain", f"demandée dès {cfg.tempo_tomorrow_from:%H:%M}, vérifiée à {cfg.tempo_tomorrow_check:%H:%M}"),
+        ])
         + "<section><h2>Jours précédents</h2>"
         + (f"<table><tbody>{history}</tbody></table>" if history else '<p class="sub">Aucun jour enregistré.</p>')
         + "</section>"

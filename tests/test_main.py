@@ -2,7 +2,7 @@
 
 import json
 import sqlite3
-from datetime import date, datetime, timedelta, timezone
+from datetime import date, datetime, time, timedelta, timezone
 from pathlib import Path
 
 import pytest
@@ -25,6 +25,7 @@ def config_file(tmp_path, monkeypatch):
         ("/var/lib/domotic", str(tmp_path)),
         ("/etc/domotic/controller/manual.json", str(tmp_path / "manual.json")),
         ("dry_run = true", "dry_run = false"),
+        ('tomorrow_from = "11:00"', 'tomorrow_from = "00:00"'),  # quelle que soit l'heure du test
     ]:
         assert old in text
         text = text.replace(old, new)
@@ -94,6 +95,9 @@ def test_inverter_reports_are_stored_once(config_file, monkeypatch):
     assert query(config_file, "SELECT pv_w FROM tick") == [(350,), (350,)]
 
 
+NOON = time(12)
+
+
 def test_tomorrow_color_is_retried_until_published(tmp_path, monkeypatch):
     # L'API répond « inconnu » jusqu'à la publication, dans l'après-midi.
     day = date(2026, 12, 21)
@@ -103,15 +107,44 @@ def test_tomorrow_color_is_retried_until_published(tmp_path, monkeypatch):
     src = tempo.TempoSource(answer.as_uri(), 900, 1)
 
     answer.write_text(json.dumps({"dateJour": "2026-12-21", "codeJour": 0}))
-    assert src.color(day) is tempo.Tempo.UNKNOWN
+    assert src.color(day, NOON) is tempo.Tempo.UNKNOWN
     answer.write_text(json.dumps({"dateJour": "2026-12-21", "codeJour": 3, "periode": "2026-2027"}))
     clock[0] = 60.0
-    assert src.color(day) is tempo.Tempo.UNKNOWN and src.known is None
+    assert src.color(day, NOON) is tempo.Tempo.UNKNOWN and src.known is None
     clock[0] = 900.0
-    assert src.color(day) is tempo.Tempo.RED
+    assert src.color(day, NOON) is tempo.Tempo.RED
     assert src.known == tempo.TempoDay(day, tempo.Tempo.RED, "2026-2027")
     # Le lendemain, on repart sans couleur connue : la réponse porte sur un autre jour.
-    assert src.color(day + timedelta(days=1)) is tempo.Tempo.UNKNOWN
+    assert src.color(day + timedelta(days=1), NOON) is tempo.Tempo.UNKNOWN
+
+
+def test_tomorrow_color_is_asked_from_11h_and_checked_at_18h(tmp_path, monkeypatch):
+    day, clock = date(2026, 12, 21), [0.0]
+    answer = tmp_path / "tomorrow.json"
+    monkeypatch.setattr(tempo._time, "monotonic", lambda: clock[0])
+    src = tempo.TempoSource(answer.as_uri(), 900, 1, start=time(11), check=time(18))
+
+    def publish(code):
+        answer.write_text(json.dumps({"dateJour": "2026-12-21", "codeJour": code}))
+
+    def at(hour, minute=0):
+        clock[0] = (hour * 60 + minute) * 60.0
+        return src.color(day, time(hour, minute))
+
+    publish(1)
+    assert at(10, 59) is tempo.Tempo.UNKNOWN and src.known is None
+    assert at(11) is tempo.Tempo.BLUE and src.known
+    publish(3)
+    assert at(17, 59) is tempo.Tempo.BLUE and src.known is None  # pas relue avant 18h
+    answer.unlink()
+    assert at(18) is tempo.Tempo.BLUE and src.error  # lecture manquée : couleur gardée, nouvel essai
+    publish(0)
+    assert at(18, 15) is tempo.Tempo.BLUE and src.known is None
+    publish(3)
+    assert at(18, 30) is tempo.Tempo.RED
+    assert src.known.color is tempo.Tempo.RED
+    answer.unlink()
+    assert at(20) is tempo.Tempo.RED and src.error is None  # vérifiée : plus aucune demande
 
 
 def test_clock_is_trusted_for_a_while_after_the_server_disappears(monkeypatch):

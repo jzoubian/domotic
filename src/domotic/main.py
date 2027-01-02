@@ -101,7 +101,8 @@ def run(cfg: config_mod.Config, once: bool = False) -> config_mod.Config | None:
     now = datetime.now(timezone.utc)
     ctrl = WaterHeaterController(cfg.heater, now)
     tempo_src = TempoSource(cfg.tempo_url, cfg.tempo_retry_s, cfg.http_timeout_s)
-    tomorrow_src = TempoSource(cfg.tempo_tomorrow_url, cfg.tempo_retry_s, cfg.http_timeout_s)
+    tomorrow_src = TempoSource(cfg.tempo_tomorrow_url, cfg.tempo_retry_s, cfg.http_timeout_s,
+                               start=cfg.tempo_tomorrow_from, check=cfg.tempo_tomorrow_check)
     clock = ClockSource(cfg.ntp_server, cfg.ntp_period_s, cfg.ntp_max_age_s, cfg.ntp_max_offset_s, cfg.http_timeout_s)
     journal = Journal(cfg.journal_path, cfg.hash, cfg.text)
     log.info("démarrage, config %s, %s", cfg.hash, "SIMULATION" if cfg.dry_run else "COMMANDE RÉELLE")
@@ -152,8 +153,9 @@ def run(cfg: config_mod.Config, once: bool = False) -> config_mod.Config | None:
                 measured = None
                 errors.append(f"compteurs: {exc}")
 
-            today = now.astimezone(cfg.heater.timezone).date()
-            tempo = tempo_src.color(today)
+            local = now.astimezone(cfg.heater.timezone)
+            today = local.date()
+            tempo = tempo_src.color(today, local.time())
             if tempo_src.error:
                 errors.append(f"tempo: {tempo_src.error}")
             order, problem = _manual(cfg, now)
@@ -174,7 +176,7 @@ def run(cfg: config_mod.Config, once: bool = False) -> config_mod.Config | None:
                     errors.append(f"shelly: {exc}")
 
             # Couleur du lendemain : pour l'affichage, après la commande, sans effet sur elle.
-            tomorrow_src.color(today + timedelta(days=1))
+            tomorrow_src.color(today + timedelta(days=1), local.time())
             if tomorrow_src.error:
                 errors.append(f"tempo demain: {tomorrow_src.error}")
             for src in (tempo_src, tomorrow_src):

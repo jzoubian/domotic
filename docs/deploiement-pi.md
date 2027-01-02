@@ -254,6 +254,12 @@ l'envoi. Recopier ensuite `config/backup.example.toml` et
 `repository`. Aucun service à redémarrer. Les anciens dossiers `jour/` et `mois/` du
 Drive ont été supprimés après relecture des nouvelles copies.
 
+**Passer à la version « couleur du lendemain à 11h ».** Pas encore installée. Le
+nouveau code refuse de démarrer sans `tomorrow_from` ni `tomorrow_check`
+(`[tempo]`), que l'ancien ignore : compléter `config.toml` **avant** de
+redémarrer, d'après `config/config.example.toml`. Redémarrer ensuite `domotic`, puis
+`domotic-web`.
+
 **Changer la configuration.** Modifier `/etc/domotic/controller/config.toml` : le
 contrôleur l'applique au cycle suivant, sans redémarrage du service. Une version
 invalide est refusée et signalée dans le journal système ; la précédente reste

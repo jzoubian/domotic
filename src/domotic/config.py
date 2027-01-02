@@ -22,6 +22,8 @@ class Config:
     enphase_token_file: Path
     tempo_url: str
     tempo_tomorrow_url: str
+    tempo_tomorrow_from: time  # heure locale
+    tempo_tomorrow_check: time
     tempo_retry_s: float
     tempo_season: SeasonCount
     ntp_server: str
@@ -84,6 +86,8 @@ def parse(text: str, path: Path) -> Config:
         enphase_token_file=Path(raw["enphase"]["token_file"]),
         tempo_url=raw["tempo"]["url"],
         tempo_tomorrow_url=raw["tempo"]["tomorrow_url"],
+        tempo_tomorrow_from=_hhmm(tempo["tomorrow_from"]),
+        tempo_tomorrow_check=_hhmm(tempo["tomorrow_check"]),
         tempo_retry_s=float(tempo["retry_s"]),
         tempo_season=SeasonCount(
             white_total=int(tempo["white_days_total"]),
@@ -139,6 +143,8 @@ def parse(text: str, path: Path) -> Config:
     # doit s'être rouvert avant le passage en heures pleines.
     if cfg.heater.offpeak_margin.total_seconds() < cfg.shelly_watchdog_s:
         raise ValueError("water_heater.offpeak_margin_min doit couvrir shelly.watchdog_s")
+    if cfg.tempo_tomorrow_check < cfg.tempo_tomorrow_from:
+        raise ValueError("tempo.tomorrow_check ne doit pas précéder tempo.tomorrow_from")
     if cfg.ntp_max_age_s <= cfg.ntp_period_s:
         raise ValueError("ntp.max_age_min doit dépasser ntp.period_s")
     if not (cfg.surplus_window > timedelta(0) and cfg.surplus_max_age > timedelta(0)
