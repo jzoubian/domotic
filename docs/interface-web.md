@@ -61,7 +61,7 @@ La configuration du contrôleur passe dans `/etc/domotic/controller/`, seul
 dossier où l'utilisateur système `domotic-web` peut écrire. Il ne peut pas lire
 le jeton Enphase.
 
-Copier le projet (`rsync`, [déploiement, §6](deploiement-pi.md)), puis sur le Pi :
+Envoyer le projet ([déploiement, §6](deploiement-pi.md)), puis sur le Pi :
 
 ```bash
 cd /opt/domotic

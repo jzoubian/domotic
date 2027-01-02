@@ -11,6 +11,3 @@ config.toml
 web.toml
 backup.toml
 rclone.conf
-
-# Écrit au déploiement (docs/deploiement-pi.md, §6)
-VERSION

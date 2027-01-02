@@ -79,10 +79,12 @@ Laisser la vérification se terminer.
 
 ```bash
 sudo apt update && sudo apt full-upgrade -y
-sudo apt install -y rsync sqlite3
+sudo apt install -y git sqlite3
 curl -LsSf https://astral.sh/uv/0.9.30/install.sh | sudo env UV_INSTALL_DIR=/usr/local/bin sh
 sudo useradd --system --home /opt/domotic domotic
 sudo install -d -o $USER /opt/domotic
+git init -b main /opt/domotic
+git -C /opt/domotic config receive.denyCurrentBranch updateInstead   # un envoi met aussi les fichiers à jour
 sudo install -d /etc/domotic/controller
 sudo reboot
 ```
@@ -91,17 +93,18 @@ Le Pi 3 n'a pas d'horloge sauvegardée : son heure est fausse après une coupure
 de courant, jusqu'à la réponse d'un serveur NTP. Le contrôleur démarre sans
 attendre mais vérifie l'heure à chaque cycle ; d'ici là, seule la marche forcée chauffe.
 
-## 6. Copier le projet et le jeton (portable)
+## 6. Envoyer le projet et le jeton (portable)
 
 ```bash
 cd ~/Workspace/perso/domotic
-git diff --quiet HEAD && git log -1 --format=%cs_%h --abbrev=7 > VERSION &&
-  rsync -av --exclude .venv --exclude __pycache__ --exclude .pytest_cache --exclude .direnv ./ domotic-pi:/opt/domotic/
+git push domotic-pi:/opt/domotic main
 scp -p ~/.config/enphase.token domotic-pi:enphase.token
 ```
 
-`VERSION` donne à la [sauvegarde](sauvegarde.md) la version installée. La copie est
-refusée si des modifications ne sont pas commitées : la version serait fausse.
+L'envoi va directement du portable au Pi, sans passer par GitHub. Seuls les commits
+partent. Il est refusé si un fichier du projet a été modifié sur le Pi :
+`git -C /opt/domotic status` montre lequel. La version installée se lit avec
+`git -C /opt/domotic log -1`.
 
 ## 7. Installer le service (Pi)
 
@@ -160,7 +163,7 @@ version encore en service, pour pouvoir y revenir
 ssh -t domotic-pi sudo systemctl start domotic-backup
 ```
 
-Refaire la copie du §6, puis :
+Refaire le `git push` du §6, puis :
 
 ```bash
 ssh -t domotic-pi 'cd /opt/domotic && UV_PYTHON_DOWNLOADS=never uv sync --frozen --no-dev --extra web --extra pi && sudo systemctl restart domotic'
@@ -173,7 +176,7 @@ Si `deploy/domotic.service` a changé, le recopier et lancer
 2026-12-20 à 19h55 ; l'ancienne version est gardée sur le Pi dans `~/avant-maj`. Le fichier de
 configuration change de format : `on_threshold_w` et `off_threshold_w`
 disparaissent, de nouvelles sections apparaissent. L'installer avant de redémarrer.
-Après le `rsync`, sur le Pi :
+Après l'envoi du code, sur le Pi :
 
 ```bash
 diff /etc/domotic/controller/config.toml /opt/domotic/config/config.example.toml
@@ -231,7 +234,7 @@ l'ancienne version, `config.toml` et `estimate.sqlite` sont gardés sur le Pi da
 `~/avant-mediane`. Aucun paramètre nouveau. `heater_power_w` est passé de 3000 à
 2400 W sur le Pi, pour centrer le tri des marches (à 30 % près) sur la puissance
 réelle du ballon ; l'exemple garde 3000 W : reporter ce réglage si on le recopie.
-Après le `rsync`, lancer `sudo systemctl start domotic-estimate`, puis redémarrer
+Après l'envoi du code, lancer `sudo systemctl start domotic-estimate`, puis redémarrer
 `domotic` et `domotic-web`.
 
 **Passer à la version « temps de chauffe ajusté ».** Fait le 2027-01-02 à 16h44 ;
@@ -246,7 +249,7 @@ le panneau Chauffe-eau.
 **Changer la configuration.** Modifier `/etc/domotic/controller/config.toml` : le
 contrôleur l'applique au cycle suivant, sans redémarrage du service. Une version
 invalide est refusée et signalée dans le journal système ; la précédente reste
-active. Chaque version appliquée est enregistrée dans la table `config` du journal. Le `rsync` ne touche pas à ce fichier.
+active. Chaque version appliquée est enregistrée dans la table `config` du journal. Un envoi du code ne touche pas à ce fichier.
 
 **Renouveler le jeton Enphase** (avant le 2027-12-06). En obtenir un sur
 `entrez.enphaseenergy.com`, le copier avec le `scp` du §6, puis refaire la ligne

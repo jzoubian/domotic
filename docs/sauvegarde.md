@@ -22,7 +22,7 @@ Le dépôt chiffré contient un dossier par version du logiciel,
 - les autres ne changent plus : ils gardent le dernier état des bases sous
   chaque ancienne version, pour pouvoir y revenir (§7).
 
-La version vient du fichier `VERSION`, écrit au déploiement
+La version est le commit du dépôt git installé sur le Pi
 ([déploiement, §6](deploiement-pi.md)).
 
 - **Volume** : environ 0,7 Mo de données de plus par jour, soit 250 Mo par an
@@ -107,7 +107,7 @@ Sur le Drive, le dossier `domotic` ne doit montrer que des noms illisibles.
 Fait le 2026-12-30 à 17h41 ; première sauvegarde en 20 s. L'ancienne version est
 gardée sur le Pi dans `~/avant-sauvegarde`, avec l'ancien `web.toml`.
 
-Copier le projet (`rsync`, [déploiement, §6](deploiement-pi.md)) et l'accès au Drive :
+Envoyer le projet ([déploiement, §6](deploiement-pi.md)) et l'accès au Drive :
 
 ```bash
 scp -p ~/.config/rclone/domotic.conf domotic-pi:rclone.conf
@@ -202,14 +202,15 @@ mise à jour restent dans la copie de la version quittée.
 1. Lancer une sauvegarde : `ssh -t domotic-pi sudo systemctl start domotic-backup`,
    puis arrêter le timer : `ssh -t domotic-pi sudo systemctl stop domotic-backup.timer`.
 2. Récupérer les bases de l'ancienne version (§5).
-3. Sur le portable, `git switch --detach <commit>`, puis déployer
-   ([déploiement, §6 et §9](deploiement-pi.md)), sans relancer de sauvegarde.
+3. Sur le Pi, `cd /opt/domotic && git switch --detach <commit>`, puis `uv sync` et
+   redémarrage des services ([déploiement, §9](deploiement-pi.md)).
 4. Remettre la configuration de l'époque si son format a changé : elle est dans
    la table `config` du journal récupéré.
-5. Restaurer les bases (§6), ce qui relance le timer, puis `git switch main`.
+5. Restaurer les bases (§6), ce qui relance le timer.
 
-Une version antérieure au fichier `VERSION` ne sait pas ranger ses copies ainsi :
-laisser alors le timer arrêté.
+Pour revenir à la dernière version : `git switch main` sur le Pi, puis comme une
+mise à jour. Avant la version du 2027-01-02, la sauvegarde rangeait ses copies
+autrement (par jour et par mois) : laisser alors le timer arrêté.
 
 ## 8. Dépannage
 
@@ -217,7 +218,7 @@ laisser alors le timer arrêté.
 |---|---|---|
 | `invalid_grant`, `token expired` | Autorisation révoquée, inutilisée depuis 6 mois, ou application restée en *Testing* | `rclone config reconnect gdrive:` sur le portable (§3), puis recopier `rclone.conf` (§4) |
 | `storageQuotaExceeded` | Drive plein | Faire de la place, ou supprimer d'anciennes versions : `rclone purge domotic:version/<version>` |
-| `VERSION : version illisible`, `No such file … VERSION` | Code copié sans la commande complète | Refaire la copie ([déploiement, §6](deploiement-pi.md)) |
+| `git : fatal: not a git repository` | Code copié sans son dépôt git | Refaire l'envoi ([déploiement, §6](deploiement-pi.md)) |
 | `copie non terminée en 600 s` | Base devenue trop grosse pour être copiée entre deux écritures | Augmenter `copy_pages` |
 | `base endommagée` | Carte SD en fin de vie, ou coupure de courant | Restaurer (§6), changer la carte |
 

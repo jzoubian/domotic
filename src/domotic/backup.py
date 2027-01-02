@@ -19,7 +19,6 @@ import gzip
 import json
 import logging
 import os
-import re
 import shutil
 import sqlite3
 import subprocess
@@ -45,7 +44,7 @@ class BackupConfig:
     databases: tuple[Path, ...]
     remote: str
     rclone_config: Path
-    version_file: Path
+    repository: Path
     work_dir: Path
     status_file: Path
     alert_after: timedelta
@@ -60,7 +59,7 @@ def load_config(path: Path) -> BackupConfig:
         databases=tuple(Path(p) for p in raw["databases"]),
         remote=raw["remote"],
         rclone_config=Path(raw["rclone_config"]),
-        version_file=Path(raw["version_file"]),
+        repository=Path(raw["repository"]),
         work_dir=Path(raw["work_dir"]),
         status_file=Path(raw["status_file"]),
         alert_after=timedelta(hours=raw["alert_after_h"]),
@@ -104,26 +103,24 @@ def _compress(source: Path, target: Path) -> None:
 # --- Envoi ------------------------------------------------------------------
 
 
-def _rclone(cfg: BackupConfig, *args: str) -> None:
-    done = subprocess.run(["rclone", "--config", str(cfg.rclone_config), *args],
-                          capture_output=True, text=True)
+def _command(*args: str) -> str:
+    done = subprocess.run(args, capture_output=True, text=True)
     if done.returncode:
         detail = done.stderr.strip().splitlines()[-1:] or [f"code {done.returncode}"]
-        raise BackupError(f"rclone {args[0]} : {detail[0]}")
+        raise BackupError(f"{args[0]} : {detail[0]}")
+    return done.stdout
 
 
-def _version(path: Path) -> str:
-    """Version installée, écrite au déploiement : date et numéro du commit."""
-    version = path.read_text().strip()
-    # Un nom vide ou tronqué mélangerait les copies de plusieurs versions.
-    if not re.fullmatch(r"\d{4}-\d{2}-\d{2}_[0-9a-f]{7,40}", version):
-        raise BackupError(f"{path} : version illisible ({version!r})")
-    return version
+def _version(repository: Path) -> str:
+    """Version installée : date et numéro du commit."""
+    # safe.directory : le dépôt appartient à un autre utilisateur que celui de la sauvegarde.
+    return _command("git", "-c", f"safe.directory={repository}", "-C", str(repository),
+                    "log", "-1", "--format=%cs_%h", "--abbrev=7").strip()
 
 
 def run(cfg: BackupConfig) -> int:
     """Sauvegarde toutes les bases ; renvoie la taille envoyée, en octets."""
-    folder = f"{cfg.remote}version/{_version(cfg.version_file)}"
+    folder = f"{cfg.remote}version/{_version(cfg.repository)}"
     cfg.work_dir.mkdir(parents=True, exist_ok=True)
     size = 0
     with tempfile.TemporaryDirectory(dir=cfg.work_dir) as tmp:
@@ -137,7 +134,7 @@ def run(cfg: BackupConfig) -> int:
             _compress(plain, packed)
             plain.unlink()
             size += packed.stat().st_size
-        _rclone(cfg, "copy", str(ready), folder)
+        _command("rclone", "--config", str(cfg.rclone_config), "copy", str(ready), folder)
     return size
 
 
