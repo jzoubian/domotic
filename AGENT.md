@@ -35,7 +35,8 @@ Ensuite (v2), compteurs Zélec sur le Pi n°1 :
 - [x] Câblage et installation sur le Pi n°1 le 2026-12-30, impulsions reçues des deux compteurs ([docs/branchement-zelec.md](docs/branchement-zelec.md))
 - [x] Validation du compteur « consommation » d'après les relevés (même guide, §8, test 5)
 - [x] Chauffe solaire déclenchée sur l'excédent mesuré, vente du surplus comptée (PLAN §7) : testée sur le portable
-- [ ] Les mêmes, installées sur le Pi n°1 ([docs/deploiement-pi.md](docs/deploiement-pi.md), §9)
+- [x] Les mêmes, installées sur le Pi n°1 le 2027-01-02 ([docs/deploiement-pi.md](docs/deploiement-pi.md), §9)
+- [ ] Première chauffe solaire sur l'excédent observée en réel
 - [ ] Décision d'appliquer ou non le temps de chauffe prévu (PLAN §7)
 
 Sauvegarde des données (PLAN §9) :

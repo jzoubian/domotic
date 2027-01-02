@@ -193,7 +193,9 @@ services.
 `~/avant-zelec`, avec l'ancien `web.toml`. `uv sync` désinstalle les extras
 qu'on ne lui cite pas : garder `--extra web --extra pi` à chaque mise à jour.
 
-**Passer à la version « excédent mesuré ».** Pas encore fait. Le nouveau code
+**Passer à la version « excédent mesuré ».** Fait le 2027-01-02 à 14h48 ;
+l'ancienne version et sa configuration sont gardées sur le Pi dans
+`~/avant-excedent`. Le nouveau code
 refuse de démarrer sans `resale` (`[prices]`) ni la section `[surplus]`, que
 l'ancien ignore : compléter `config.toml` **avant** de redémarrer, d'après
 `config/config.example.toml`. `house_load_w` ne sert plus. Redémarrer ensuite
