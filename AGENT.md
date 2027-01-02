@@ -52,7 +52,7 @@ Sauvegarde des données (PLAN §9) :
 - [x] Accès Google Drive autorisé, installation sur le Pi n°1 le 2026-12-30, première sauvegarde relue sur le portable ([docs/sauvegarde.md](docs/sauvegarde.md))
 - [x] Première sauvegarde automatique (6h30) vérifiée : réussie chaque jour depuis le 2026-12-31
 - [x] Une seule copie, plus une par version du logiciel (PLAN §9) : testée sur le portable
-- [ ] La même, installée sur le Pi n°1
+- [x] La même, installée sur le Pi n°1 le 2027-01-02, copies relues sur le portable ([docs/deploiement-pi.md](docs/deploiement-pi.md), §9)
 
 Autres évolutions : PLAN §9.
 

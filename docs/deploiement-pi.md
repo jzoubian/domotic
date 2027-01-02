@@ -246,6 +246,14 @@ qui enregistre la valeur de départ : le premier ajustement a lieu le lendemain 
 Redémarrer `domotic`, puis `domotic-web`. Vérifier le temps visé et sa raison dans
 le panneau Chauffe-eau.
 
+**Passer à la version « une sauvegarde par version », déployée par git.** Fait le
+2027-01-02 à 17h10 ; l'ancien `backup.toml` et l'ancien service sont gardés sur le
+Pi dans `~/avant-versions`. Installer `git` et régler le dépôt (§5) avant
+l'envoi. Recopier ensuite `config/backup.example.toml` et
+`deploy/domotic-backup.service` : le nouveau code refuse de démarrer sans
+`repository`. Aucun service à redémarrer. Les anciens dossiers `jour/` et `mois/` du
+Drive ont été supprimés après relecture des nouvelles copies.
+
 **Changer la configuration.** Modifier `/etc/domotic/controller/config.toml` : le
 contrôleur l'applique au cycle suivant, sans redémarrage du service. Une version
 invalide est refusée et signalée dans le journal système ; la précédente reste
