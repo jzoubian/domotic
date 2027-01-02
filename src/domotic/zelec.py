@@ -161,6 +161,13 @@ def samples(db: sqlite3.Connection, meter: str, since: datetime, until: datetime
     ]
 
 
+def totals(db: sqlite3.Connection, since: datetime, until: datetime) -> dict[str, tuple[float, float]]:
+    """Énergie (Wh) et durée couverte (s) de chaque compteur sur l'intervalle."""
+    return {meter: (wh, duration) for meter, wh, duration in db.execute(
+        "SELECT meter, sum(wh), sum(duration_s) FROM sample WHERE start_utc >= ? AND start_utc < ? GROUP BY meter",
+        (_iso(since), _iso(until)))}
+
+
 def _iso(ts: datetime) -> str:
     # Précision fixe : l'ordre des textes est celui des dates.
     return ts.isoformat(timespec="milliseconds")

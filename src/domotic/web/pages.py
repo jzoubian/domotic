@@ -18,6 +18,7 @@ from domotic.web import settings
 from domotic.web.chart import Series, line_chart
 from domotic.web.readings import BIN, Clock, DayEstimate, Failure, Metering, Snapshot, TempoRow, day_start
 
+HISTORY_PATH = "/historique"  # page à part (`history.py`), liée depuis l'accueil
 _MONTHS = ("janv.", "févr.", "mars", "avr.", "mai", "juin", "juil.", "août", "sept.", "oct.", "nov.", "déc.")
 _DAYS = ("lun.", "mar.", "mer.", "jeu.", "ven.", "sam.", "dim.")
 _TEMPO_CLASS = {"bleu": "t-blue", "blanc": "t-white", "rouge": "t-red"}
@@ -200,13 +201,15 @@ def _heater_state(cfg: Config, snap: Snapshot, now: datetime, order: Manual | st
 
 
 def _home(cfg: Config, snap: Snapshot, now: datetime) -> str:
+    history = (f'<a class="card" href="{HISTORY_PATH}"><h2>Historique ›</h2>'
+               '<p class="sub">Production, consommation et ballon par jour, semaine, mois ou année</p></a>')
     if snap.tick is None:
-        return ""
+        return history
     today = now.astimezone(cfg.heater.timezone).date()
     return (
         f'<a class="card" href="{MONITORING.path}"><h2>Production</h2>{_production(cfg, snap, now)}{_meters_now(cfg, snap, now)}</a>'
         f'<a class="card" href="{TEMPO.path}"><h2>Tempo</h2>{_tempo_pair(snap, today)}</a>'
-        + _backup_card(snap.backup, now, cfg.heater.timezone)
+        + history + _backup_card(snap.backup, now, cfg.heater.timezone)
     )
 
 

@@ -260,6 +260,11 @@ nouveau code refuse de démarrer sans `tomorrow_from` (`[tempo]`), que l'ancien
 ignore : compléter `config.toml` **avant** de redémarrer, d'après
 `config/config.example.toml`. Redémarrer ensuite `domotic`, puis `domotic-web`.
 
+**Passer à la version « historique ».** Pas encore fait. Aucun paramètre nouveau.
+Après l'envoi du code, lancer `sudo systemctl start domotic-estimate`, qui
+enregistre le bilan de toutes les journées passées, puis redémarrer `domotic-web`.
+`domotic` n'a pas à redémarrer. Vérifier `http://192.168.1.250:8080/historique`.
+
 **Changer la configuration.** Modifier `/etc/domotic/controller/config.toml` : le
 contrôleur l'applique au cycle suivant, sans redémarrage du service. Une version
 invalide est refusée et signalée dans le journal système ; la précédente reste

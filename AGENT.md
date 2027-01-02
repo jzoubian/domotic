@@ -48,6 +48,11 @@ Ensuite (v2), compteurs Zélec sur le Pi n°1 :
 - [x] Couleur Tempo du lendemain demandée à partir de 11h (PLAN §10) : testée sur le portable
 - [x] La même, installée sur le Pi n°1 le 2027-01-02 ([docs/deploiement-pi.md](docs/deploiement-pi.md), §9)
 
+Historique sur plusieurs années (PLAN §9) :
+
+- [x] Bilan d'énergie par jour et page Historique : testés sur le portable, avec une copie des bases du Pi et trois ans simulés
+- [ ] Les mêmes, installés sur le Pi n°1 ([docs/deploiement-pi.md](docs/deploiement-pi.md), §9)
+
 Sauvegarde des données (PLAN §9) :
 
 - [x] Copie, rotation, chiffrement et restauration : testés sur le portable, avec un dossier local à la place du Drive
@@ -84,7 +89,7 @@ Autres évolutions : PLAN §9.
 
 - La décision (`water_heater.py`) et le comptage (`PulseMeter`) restent purs :
   ni entrée-sortie, ni lecture de l'horloge. De même `measure_day`, `predict`,
-  `thermostat_cut` et `next_target` (`estimate.py`), et `measure` (`surplus.py`). Durées calculées en UTC.
+  `thermostat_cut` et `next_target` (`estimate.py`), `measure` (`surplus.py`) et `integrate_kwh` (`energy.py`). Durées calculées en UTC.
 - Le contrôleur n'utilise que la bibliothèque standard. Toute dépendance
   ajoutée est justifiée et fixée à une version exacte.
 - Les paramètres vont dans le TOML, pas dans le code. Un nouveau paramètre est

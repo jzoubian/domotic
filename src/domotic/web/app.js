@@ -34,7 +34,7 @@ async function refresh() {
   if (!main || document.hidden) return;
   const offline = document.getElementById("offline");
   try {
-    const response = await fetch(location.pathname, { signal: AbortSignal.timeout(10000) });
+    const response = await fetch(location.pathname + location.search, { signal: AbortSignal.timeout(10000) });
     if (!response.ok) throw new Error(response.status);
     const page = new DOMParser().parseFromString(await response.text(), "text/html");
     const fresh = page.querySelector("main");

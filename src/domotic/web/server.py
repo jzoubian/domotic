@@ -22,7 +22,7 @@ from pathlib import Path
 from urllib.parse import parse_qs, urlsplit
 
 from domotic import config, estimate, manual
-from domotic.web import pages, readings, settings
+from domotic.web import history, pages, readings, settings
 from domotic.web.pin import PinError, PinGuard, read_pin
 
 log = logging.getLogger("domotic.web")
@@ -95,6 +95,11 @@ class Handler(BaseHTTPRequestHandler):
         cfg = config.load(self.server.controller_config)
         if order := pages.ORDERS.get(url.path):
             return self._html(pages.order_form(order, cfg))
+        if url.path == pages.HISTORY_PATH:
+            if (wanted := history.parse_query(url.query)) is None:
+                return self._html(pages.not_found(), 404)
+            return self._html(history.view(cfg, _meters_config(self.server.zelec_config), *wanted,
+                                           datetime.now(timezone.utc)))
         panel, editing = self._route(url.path)
         if panel is None:
             return self._html(pages.not_found(), 404)

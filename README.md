@@ -102,6 +102,7 @@ Le contrôleur n'utilise que la bibliothèque standard de Python.
 | `web/` | Interface web (programme séparé) |
 | `zelec.py` | Compteurs Zélec par impulsions, un relevé par minute (programme séparé, lu par le contrôleur) |
 | `estimate.py` | Puissance du ballon, temps de chauffe effectif et ajustement du temps visé d'après les compteurs, chaque jour à 6h |
+| `energy.py` | Bilan d'énergie par jour, enregistré à 6h par `estimate.py`, pour l'historique |
 | `target.py` | Temps de chauffe visé du jour, lu par le contrôleur ; le réglage à défaut |
 | `backup.py` | Sauvegarde quotidienne des bases, envoyée chiffrée par rclone (programme séparé) |
 

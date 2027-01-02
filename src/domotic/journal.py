@@ -94,6 +94,16 @@ def heated(db: sqlite3.Connection, since: datetime, now: datetime, period_s: flo
     return sum((end - start for start, end in closed_periods(db, since, now, period_s, dry_run)), timedelta())
 
 
+def pv_reports(db: sqlite3.Connection, since: datetime, until: datetime) -> list[tuple[datetime, float]]:
+    """Production Enphase : une valeur par remontée, pas par cycle."""
+    return [
+        (datetime.fromisoformat(report), watts) for report, watts, _ in db.execute(
+            "SELECT pv_report_utc, pv_w, max(ts_utc) FROM tick WHERE ts_utc >= ? AND ts_utc < ? AND pv_report_utc >= ?"
+            " GROUP BY pv_report_utc ORDER BY pv_report_utc",
+            (since.isoformat(), until.isoformat(), since.isoformat()))
+    ]
+
+
 class Journal:
     def __init__(self, path: Path, config_hash: str, config_text: str) -> None:
         path.parent.mkdir(parents=True, exist_ok=True)

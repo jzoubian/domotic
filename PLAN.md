@@ -256,6 +256,10 @@ Les tests portent sur la logique de décision, en lui fournissant des séries de
    - **chiffrement avant l'envoi** : la consommation à la minute montre quand la maison est vide ;
    - **une seule copie, plus une par version du logiciel** (décision du 2027-01-02, à la place de sept jours et douze mois) : la dernière suffit après une panne, les autres permettent de revenir en arrière. Une base abîmée est refusée avant l'envoi ; une base repartie de zéro, elle, remplacerait la copie récente, d'où la restauration avant de relancer le timer ;
    - **programme et utilisateur séparés** : ni le contrôleur ni l'interface web n'ont accès au Drive.
+10. **Historique sur plusieurs années** (décision du 2027-01-02) : page à part, par jour, semaine, mois ou année. Choix :
+   - **un bilan par jour, enregistré** : les relevés à la minute font environ un million de lignes par an, trop pour les additionner à chaque affichage sur un Pi 3. `domotic-estimate` ajoute à 6h les journées terminées dans `estimate.sqlite`, déjà sauvegardée ; l'interface calcule seulement les jours qui suivent ;
+   - **jours civils**, de minuit à minuit, pour se comparer à Enlighten et aux factures ; les mesures du ballon gardent leur journée de chauffe (6h à 6h) ;
+   - **les trous ne sont pas comblés** : un total incomplet est signalé, pas extrapolé.
 
 ## 10. Questions ouvertes
 

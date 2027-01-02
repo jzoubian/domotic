@@ -2,13 +2,13 @@
 :root {
   color-scheme: light dark;
   --page: #f9f9f9; --surface: #fff; --ink: #191919; --muted: #666; --hair: #e7e7e7; --axis: #c2c2c2;
-  --accent: #257de0; --consumption: #f47230; --metered: #00b894; --button: #1b64be;
+  --accent: #257de0; --consumption: #f47230; --metered: #00b894; --heater: #7b5cd6; --button: #1b64be;
   --ok: #006c10; --warn: #fbb315; --bad: #dc3c3d;
 }
 @media (prefers-color-scheme: dark) {
   :root {
     --page: #0b0b0b; --surface: #191919; --ink: #efefef; --muted: #9c9c9c; --hair: #303030; --axis: #474747;
-    --accent: #338ced; --consumption: #e76624; --metered: #00a888; --ok: #53c556;
+    --accent: #338ced; --consumption: #e76624; --metered: #00a888; --heater: #9479e6; --ok: #53c556;
   }
 }
 * { box-sizing: border-box; }
@@ -57,6 +57,16 @@ summary { min-height: 44px; display: flex; align-items: center; color: var(--mut
 summary::before { content: "▸"; margin-right: 8px; }
 [open] > summary::before { content: "▾"; }
 
+/* Page Historique : échelle de temps, puis déplacement dans le passé. */
+.tabs { display: grid; grid-template-columns: repeat(4, 1fr); gap: 4px; margin: 0 0 8px; }
+.tabs a, .pager a {
+  display: grid; place-items: center; min-height: 44px; border: 1px solid var(--axis); border-radius: 10px;
+  color: inherit; text-decoration: none; font-size: .9rem;
+}
+.tabs a[aria-current] { background: var(--button); border-color: var(--button); color: #fff; font-weight: 600; }
+.pager { display: grid; grid-template-columns: 80px 1fr 80px; gap: 8px; align-items: center; margin: 0 0 12px; }
+.pager p { margin: 0; text-align: center; font-size: .85rem; color: var(--muted); }
+
 .pair { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; }
 .tempo { border-radius: 10px; padding: 14px; min-height: 84px; border: 1px solid transparent; }
 .tempo span { display: block; font-size: .9rem; }
@@ -78,6 +88,7 @@ summary::before { content: "▸"; margin-right: 8px; }
 .s1 { --series: var(--accent); }
 .s2 { --series: var(--consumption); }
 .s3 { --series: var(--metered); }
+.s4 { --series: var(--heater); }
 .line { fill: none; stroke: var(--series); stroke-width: 2; stroke-linejoin: round; stroke-linecap: round; }
 .dot { fill: var(--series); stroke: var(--surface); stroke-width: 2; }
 .threshold { stroke: var(--muted); stroke-width: 1.5; stroke-dasharray: 6 4; }

@@ -13,10 +13,11 @@ _W, _H, _LEFT, _RIGHT, _TOP, _BOTTOM = 360, 190, 40, 14, 14, 22
 @dataclass(frozen=True)
 class Series:
     name: str
-    css: str  # s1, s2, s3 : une couleur par grandeur, la même sur tous les graphiques
+    css: str  # s1 à s4 : une couleur par grandeur, la même sur tous les graphiques
     points: list[tuple[float, float]]
     max_gap: float  # au-delà, le trait est coupé : un trou de mesure reste un trou
     dots: bool = False  # points isolés plutôt qu'un trait
+    exact: bool = False  # une abscisse sans mesure n'affiche pas la valeur précédente
 
 
 def _step(top: float) -> float:
@@ -32,7 +33,7 @@ def _step(top: float) -> float:
 def _value_at(series: Series, x: float) -> float | None:
     """Dernière valeur connue à l'abscisse x."""
     before = [(px, y) for px, y in series.points if px <= x + 1e-9]
-    if not before or x - before[-1][0] > (0 if series.dots else series.max_gap):
+    if not before or x - before[-1][0] > (0 if series.dots or series.exact else series.max_gap):
         return None
     return before[-1][1]
 
@@ -72,8 +73,9 @@ def line_chart(label: str, series: list[Series], x_range: tuple[float, float], x
             runs[-1].append((x(a), y(b)))
         path = "".join("M" + "L".join(f"{a:.1f} {b:.1f}" for a, b in run) for run in runs)
         marks.append(f'<path class="line {s.css}" d="{path}"/>')
-        end_x, end_y = runs[-1][-1]
-        marks.append(f'<circle class="dot {s.css}" cx="{end_x:.1f}" cy="{end_y:.1f}" r="4"/>')
+        # Un point sans voisin n'a pas de trait : le montrer, comme la dernière valeur.
+        marks += [f'<circle class="dot {s.css}" cx="{run[-1][0]:.1f}" cy="{run[-1][1]:.1f}" r="4"/>'
+                  for run in runs if len(run) == 1 or run is runs[-1]]
     if reference:
         level, text = reference
         marks.append(

@@ -12,7 +12,7 @@ from zoneinfo import ZoneInfo
 from domotic import backup, target, zelec
 from domotic.config import Config
 from domotic.estimate import EstimateConfig, read_only
-from domotic.journal import heated
+from domotic.journal import heated, pv_reports
 from domotic.water_heater import Params, Surplus, Tempo
 
 
@@ -249,14 +249,7 @@ def read(cfg: Config, now: datetime, meters: EstimateConfig | None = None,
                     "SELECT ts_utc, production_w, house_w, heater_power_w, required_w FROM surplus"
                     " WHERE ts_utc >= ? ORDER BY ts_utc", (midnight,))
             ],
-            pv_today=[
-                (_dt(report), w)
-                for report, w, _ in db.execute(
-                    "SELECT pv_report_utc, pv_w, max(ts_utc) FROM tick"
-                    " WHERE ts_utc >= ? AND pv_report_utc >= ? GROUP BY pv_report_utc ORDER BY pv_report_utc",
-                    (midnight, midnight),
-                )
-            ],
+            pv_today=pv_reports(db, day_start(now, cfg.heater.timezone), now + timedelta(seconds=1)),
             inverters=[
                 Inverter(serial, _dt(report), w, max_w)
                 for serial, report, w, max_w in db.execute(

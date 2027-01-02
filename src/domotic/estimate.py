@@ -41,7 +41,7 @@ from dataclasses import dataclass
 from datetime import date, datetime, timedelta, timezone
 from pathlib import Path
 
-from domotic import config, zelec
+from domotic import config, energy, zelec
 from domotic.journal import closed_periods
 from domotic.water_heater import Params, Tempo
 from domotic.zelec import Sample
@@ -389,6 +389,10 @@ def run(cfg: EstimateConfig, now: datetime) -> Prediction:
                          sum((end - start for start, end in closed), timedelta()), heater)
     log.info("temps de chauffe visé : %.0f min — %s", _minutes(target.heating), target.reason)
     _save(cfg, ctrl, now, measured, prediction, target)
+    # En dernier : une erreur ici ne doit pas priver le contrôleur du temps visé.
+    with (closing(read_only(cfg.zelec_store)) as meters, closing(read_only(ctrl.journal_path)) as journal,
+          closing(sqlite3.connect(cfg.store)) as db):
+        log.info("bilans d'énergie enregistrés : %d jour(s)", energy.update(db, meters, journal, now, heater.timezone, cfg.hash))
     return prediction
 
 

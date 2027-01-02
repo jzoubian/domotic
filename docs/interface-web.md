@@ -27,6 +27,18 @@ son arrêt ne change rien à la chauffe.
 | Tempo | Couleurs du jour et du lendemain, jours blancs et rouges passés dans la saison, jours précédents, dernière erreur | `retry_s`, `unknown_tempo_is_red_months` |
 | Tarifs | Prix d'achat par couleur, prix de rachat du surplus, excédent à partir duquel la chauffe est rentable | Les six prix d'achat et le prix de rachat |
 
+**Historique** (`/historique`, lien sur l'accueil). Quatre onglets : jours, semaines,
+mois, années ; « Avant » et « Après » pour se déplacer. Chaque point est une période :
+
+- **énergie** : total en kWh de la production (Enlighten et mesurée) et de la
+  consommation mesurée ;
+- **puissance du ballon** : la mesure du jour, ou la médiane de la période ;
+- **temps de chauffe prévu** : la prévision du jour, ou la moyenne de la période.
+
+Une période en cours ou mesurée en partie a un total trop bas : la part du temps
+couverte par les compteurs est donnée au toucher et dans le tableau. Le total Enlighten
+est calculé d'après les puissances remontées, sans combler les trous de plus de 30 min.
+
 **Marche et arrêt forcés.** L'interface écrit un fichier (`[manual] file`) que le
 contrôleur relit à chaque cycle : effet en une minute au plus. La marche forcée
 dure 4 h au plus (`max_on_h`). Elle passe outre les jours rouges et
@@ -101,3 +113,4 @@ code est pris en compte tout de suite, sans redémarrage.
 3. `web/settings.py` déclare les paramètres modifiables, avec leurs bornes.
 4. `web/pages.py` : une fonction de rendu et une ligne dans `PANELS` ; courbes
    avec `web/chart.py`.
+5. Valeur à suivre sur des années : un bilan par jour (`energy.py`), affiché par `web/history.py`.
