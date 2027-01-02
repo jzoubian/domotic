@@ -170,6 +170,13 @@ Prix en centimes d'euro par kWh : achat TTC relevé le 2026-12-20, rachat à 10,
 - **Compteurs muets.** Plus de chauffe solaire, mais la nuit complète normalement. Pas de repli sur un seuil de production : il supposerait de nouveau la consommation de la maison.
 - **Conséquence.** Peu de chauffe solaire en hiver. Rejouée sur les relevés du 30/12 au 02/01, la règle n'aurait jamais chauffé au soleil (excédent maximal : 646 W).
 
+**Délai de 15 min entre deux changements, conservé (décision du 2027-01-02).** Il avait été choisi d'après le rythme des remontées Enphase, qui ne servent plus à la décision. Réévalué en rejouant dans le code du contrôleur les relevés du 21/12 au 02/01 (39 journées par scénario, production multipliée par 1,5 ou 1,75 : celle de décembre ne suffit jamais) :
+
+- **Plus court (5 ou 10 min)** : au mieux + 0,04 c/jour. La moyenne sur `window_min` et l'hystérésis évitent déjà les allers-retours : une marche par jour environ, 3 au plus.
+- **Plus long (30 min)** : − 0,16 à − 0,27 c/jour, sans moins de manœuvres. Le ballon continue de chauffer au réseau quand l'excédent disparaît.
+- **Limite basse** : chaque manœuvre écarte un relevé, et la fenêtre de 15 min n'en tolère que deux. Sous 7 min environ, trois manœuvres rapprochées rendraient l'excédent inconnu.
+- **À refaire au printemps**, après 2 ou 3 semaines de chauffes solaires réelles : la consommation ne couvre que 3 jours, et l'été est simulé.
+
 **Estimation par les compteurs Zélec (décision du 2026-12-30).** Le contrôleur en utilise la puissance du ballon et le temps visé. Le compteur de consommation voit la maison entière ; le journal dit quand le Shelly était fermé.
 
 | Grandeur | Méthode |
@@ -259,6 +266,6 @@ Les tests portent sur la logique de décision, en lui fournissant des séries de
 - [x] Le sélecteur du contacteur est-il défectueux ? Non : il fonctionne normalement depuis que le Smartbee est débranché (2026-12-20). Pas de remplacement à prévoir.
 - [x] Modèle et firmware de la passerelle : Envoy-S-Standard-EU, D8.2.4264.
 - [x] Accès Enlighten propriétaire et jeton local (`entrez.enphaseenergy.com`) : obtenus, jeton valable jusqu'au 2027-12-06.
-- [x] Remontées Enphase toutes les 15 min environ, et non 5 (relevé du 2026-12-20) : on s'en contente pour l'instant, avec 15 min entre deux changements. À revoir une fois les compteurs Zélec branchés : la mesure sera continue, mais les changements resteront espacés de plusieurs minutes, car chauffer une minute ne sert à rien.
+- [x] Remontées Enphase toutes les 15 min environ, et non 5 (relevé du 2026-12-20) : sans effet sur la chauffe depuis que les compteurs Zélec mesurent l'excédent (2027-01-02). Les 15 min entre deux changements sont conservées, pour d'autres raisons (§7).
 - [ ] Puissance exacte du ballon (plaque signalétique).
 - [x] Source de la couleur Tempo : service public `api-couleur-tempo.fr`, sans compte.
