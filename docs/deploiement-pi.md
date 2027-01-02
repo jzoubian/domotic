@@ -204,15 +204,13 @@ second). `domotic-zelec` n'a pas à redémarrer. Dans `zelec.toml`,
 `surplus_window_min` ne sert plus. Vérifier, entre 9h et 17h hors jour rouge,
 que la raison affichée n'est pas `excédent inconnu (compteurs)`.
 
-**Passer à la version « temps de chauffe prévu ».** Le nouveau code refuse de
-démarrer sans `heating_margin_min` (`[water_heater]`), que l'ancien ignore :
-compléter `config.toml` **avant** de redémarrer. De même, l'estimation demande
-`max_heating_min` (`[estimate]` de `/etc/domotic/zelec.toml`) ;
-`max_house_spread_w` et `min_night_heating_min` ne servent plus. Relancer
-l'estimation (`sudo systemctl start domotic-estimate`) pour recalculer les jours
-passés avec la nouvelle détection de la coupure. Redémarrer ensuite `domotic`,
-puis `domotic-web` (le premier crée la table `heating_target` que lit le second).
-Vérifier le temps visé et sa raison dans le panneau Chauffe-eau.
+**Passer à la version « marches du ballon ».** Seule l'estimation change. Elle
+refuse de démarrer sans `max_heating_min` (`[estimate]` de
+`/etc/domotic/zelec.toml`), que l'ancienne ignore : l'ajouter d'abord, d'après
+`config/zelec.example.toml` ; `max_house_spread_w` et `min_night_heating_min` ne
+servent plus. Lancer ensuite `sudo systemctl start domotic-estimate` pour
+recalculer les 30 derniers jours, puis redémarrer `domotic-web`, qui lit le même
+fichier.
 
 **Changer la configuration.** Modifier `/etc/domotic/controller/config.toml` : le
 contrôleur l'applique au cycle suivant, sans redémarrage du service. Une version

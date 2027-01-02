@@ -15,7 +15,7 @@ from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
 from domotic import config as config_mod
-from domotic import enphase, manual, shelly, surplus, target
+from domotic import enphase, manual, shelly, surplus
 from domotic.journal import Journal
 from domotic.manual import Manual
 from domotic.ntp import ClockSource
@@ -160,8 +160,7 @@ def run(cfg: config_mod.Config, once: bool = False) -> config_mod.Config | None:
                 errors.append(problem)
             day_start, _ = cfg.heater.heating_day(now)
             heated = journal.heated(day_start, now, cfg.period_s, cfg.dry_run)
-            aim = target.read(cfg, now)
-            decision = ctrl.step(now, measured, tempo, clock_ok=clock_ok, heated=heated, target=aim.heating, manual=order)
+            decision = ctrl.step(now, measured, tempo, clock_ok=clock_ok, heated=heated, manual=order)
 
             if not cfg.dry_run:
                 try:
@@ -177,7 +176,6 @@ def run(cfg: config_mod.Config, once: bool = False) -> config_mod.Config | None:
                 if src.known:
                     journal.tempo_day(now, src.known)
 
-            journal.heating_target(now, aim)
             if measured:
                 journal.surplus(now, measured, cfg.heater.required_surplus_w(tempo, measured.heater_power_w))
             error = "; ".join(errors) or None

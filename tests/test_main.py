@@ -7,7 +7,7 @@ from pathlib import Path
 
 import pytest
 
-from domotic import config, enphase, estimate, main, manual, ntp, tempo
+from domotic import config, enphase, main, manual, ntp, tempo
 from domotic.journal import Journal
 
 EXAMPLE = Path(__file__).parent.parent / "config" / "config.example.toml"
@@ -167,7 +167,7 @@ def test_expired_command_returns_to_automatic(config_file, monkeypatch):
 def always_offpeak(cfg, monkeypatch):
     monkeypatch.setattr(ntp, "query_offset_s", lambda *_: 0.0)
     monkeypatch.setattr(type(cfg.heater), "is_offpeak", lambda *_: True)
-    monkeypatch.setattr(type(cfg.heater), "night_start", lambda self, now, heated, target: now)
+    monkeypatch.setattr(type(cfg.heater), "night_start", lambda self, now, heated: now)
 
 
 def test_heating_time_counts_only_real_contact_time(tmp_path):
@@ -210,7 +210,7 @@ def test_controller_stops_night_heating_when_the_journal_shows_enough(config_fil
     main.run(cfg, once=True)
     j = Journal(cfg.journal_path, cfg.hash, cfg.text)
     j.db.execute("PRAGMA synchronous = OFF")  # une écriture par minute simulée : sans attendre le disque
-    for i in range(370):  # chauffe solaire de la veille, avant un redémarrage
+    for i in range(200):  # chauffe solaire de la veille, avant un redémarrage
         j.tick(ts=night - timedelta(hours=16) + timedelta(minutes=i), pv=None, tempo=tempo.Tempo.BLUE,
                on_wanted=True, reason="soleil", dry_run=False, error=None)
     j.close()
@@ -223,32 +223,3 @@ def test_margin_shorter_than_the_watchdog_is_refused(config_file):
     config_file.write_text(config_file.read_text().replace("offpeak_margin_min = 10", "offpeak_margin_min = 4"))
     with pytest.raises(ValueError, match="offpeak_margin_min"):
         config.load(config_file)
-
-
-def test_night_starts_later_when_the_predicted_need_is_short(config_file, monkeypatch):
-    monkeypatch.setattr(ntp, "query_offset_s", lambda *_: 0.0)
-    monkeypatch.setattr(main, "_actuate", lambda *_: None)
-    clock = [datetime(2027, 1, 3, 0, 30, tzinfo=timezone.utc)]  # 1h30 locale : début à 23h50 sans prévision
-
-    class Clock(datetime):
-        @classmethod
-        def now(cls, tz=None):
-            return clock[0]
-
-    monkeypatch.setattr(main, "datetime", Clock)
-    cfg = config.load(config_file)
-    db = sqlite3.connect(cfg.estimate_store)
-    db.executescript(estimate._SCHEMA)
-    db.execute("INSERT INTO prediction VALUES ('2027-01-02', NULL, NULL, NULL, 180, 0, '', '', '')")
-    db.execute("INSERT INTO heating_day VALUES ('2027-01-01', 0, 143, 1, NULL, NULL, NULL, '', '', '', '')")
-    db.commit()
-    db.close()
-    main.run(cfg, once=True)
-    clock[0] += timedelta(minutes=21)  # 1h51 : 4 h avant 5h50
-    main.run(cfg, once=True)
-    cfg.estimate_store.unlink()
-    clock[0] -= timedelta(minutes=10)
-    main.run(cfg, once=True)
-    assert query(config_file, "SELECT on_wanted FROM tick ORDER BY rowid") == [(0,), (1,), (1,)]
-    assert query(config_file, "SELECT target_min, predicted_min FROM heating_target ORDER BY rowid") == [
-        (240, 180), (240, 180), (360, None)]

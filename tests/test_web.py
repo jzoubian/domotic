@@ -14,7 +14,6 @@ from domotic import backup, config, estimate, manual, zelec
 from domotic.enphase import InverterReport
 from domotic.journal import Journal
 from domotic.ntp import ClockCheck
-from domotic.target import Target
 from domotic.tempo import TempoDay
 from domotic.water_heater import PvReading, Surplus, Tempo
 from domotic.web import settings
@@ -241,9 +240,9 @@ def test_heating_time_is_shown_and_its_target_can_be_changed(site):
                  reason="soleil", dry_run=True, error=None)
     for panel in ("/", "/chauffe-eau"):
         page = fetch(url + panel)[1]
-        assert "Chauffe cumulée depuis 06:00" in page and "sur 6 h 00" in page
+        assert "Chauffe cumulée depuis 06:00" in page and "sur 3 h 00" in page
 
-    form = {"pin": PIN, "hash": config.load(path).hash, "heating_target_min": "240", "heating_margin_min": "60"}
+    form = {"pin": PIN, "hash": config.load(path).hash, "heating_target_min": "240"}
     status, page = fetch(f"{url}/chauffe-eau/modifier", form)
     assert status == 200 and "sur 4 h 00" in page
     assert config.load(path).heater.heating_target == timedelta(hours=4)
@@ -366,12 +365,3 @@ def test_backup_that_stops_working_is_visible(site, tmp_path, age_h, error, show
         now - timedelta(hours=age_h), 400_000, error, timedelta(hours=48)))
     page = fetch(url)[1]
     assert shown in page and (error or "") in page
-
-
-def test_target_shown_is_the_one_the_controller_applies(site):
-    url, _, journal = site
-    now = datetime.now(timezone.utc)
-    tick(journal, now)
-    journal.heating_target(now, Target(timedelta(minutes=240), timedelta(minutes=180), "prévision et marge"))
-    page = fetch(f"{url}/chauffe-eau")[1]
-    assert "sur 4 h 00" in page and "prévision et marge" in page

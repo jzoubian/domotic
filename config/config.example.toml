@@ -55,10 +55,7 @@ heater_power_w = 3000      # W, utilisé tant que les compteurs n'ont pas mesur�
 hysteresis_w = 400         # W
 offpeak_ranges = ["22:00-06:00"]  # heures creuses, heure locale
 offpeak_margin_min = 10    # minutes retirées au début et à la fin ; au moins watchdog_s
-# Temps de chauffe visé par jour, soleil compris : prévision de 6h + heating_margin_min, au plus
-# heating_target_min. Atteint, il arrête la chauffe solaire ; les heures creuses complètent sinon.
-heating_target_min = 360   # minutes ; appliqué sans prévision, ou si le thermostat n'a pas coupé la veille : de quoi chauffer tout le ballon
-heating_margin_min = 60    # minutes ajoutées à la prévision, pour aller d'ordinaire jusqu'à la coupure du thermostat
+heating_target_min = 180   # minutes de chauffe voulues par jour, soleil compris ; arrête la chauffe solaire, les heures creuses complètent
 heating_day_start = "06:00"       # heure locale de remise à zéro du temps de chauffe cumulé
 change_interval_min = 15   # minutes : durée minimale en marche, à l'arrêt
 max_report_age_min = 20    # minutes ; au-delà, production Enlighten affichée comme périmée (sans effet sur la chauffe)
@@ -69,7 +66,7 @@ unknown_tempo_is_red_months = [11, 12, 1, 2, 3]
 [surplus]
 # Excédent mesuré par les compteurs Zélec (docs/branchement-zelec.md). Inconnu : pas de chauffe solaire.
 meter_store = "/var/lib/domotic/zelec.sqlite"        # relevés écrits par domotic-zelec
-estimate_store = "/var/lib/domotic/estimate.sqlite"  # puissance du ballon et temps de chauffe, écrits par domotic-estimate
+estimate_store = "/var/lib/domotic/estimate.sqlite"  # puissance du ballon, écrite par domotic-estimate
 window_min = 15            # minutes sur lesquelles l'excédent est moyenné
 min_coverage = 0.75        # part de la fenêtre que les relevés doivent couvrir ; une manœuvre du Shelly en retire 1 à 2 min
 max_age_min = 5            # minutes sans relevé avant de déclarer l'excédent inconnu
