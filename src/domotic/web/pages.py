@@ -524,18 +524,21 @@ def _day_chart(cfg: Config, snap: Snapshot, now: datetime) -> str:
         series += [Series("Production mesurée", "s3", hours(m.production.watts), 2.5 * bin_h),
                    Series("Consommation mesurée", "s2", hours(m.consumption.watts), 2.5 * bin_h)]
     required = _required_surplus(cfg, snap, now)
+    limits, reference = [], None
     if required is not None:
-        # Suit la maison : la production doit la couvrir, plus l'excédent minimal. Une valeur par
-        # tranche suffit, le contrôleur enregistre déjà des moyennes.
-        bins = {(ts - start) // BIN: (ts, s.house_w + needed) for ts, s, needed in snap.surplus if math.isfinite(needed)}
-        series.append(Series("Seuil de chauffe", "limit", hours(list(bins.values())), 2.5 * bin_h))
+        # Suit la maison : la production doit la couvrir, plus l'excédent minimal.
+        limits = [(ts, s.house_w + needed) for ts, s, needed in snap.surplus if math.isfinite(needed)]
+        if limits and now - limits[-1][0] <= timedelta(minutes=5):
+            reference = (limits[-1][1], f"Seuil actuel {_watts(limits[-1][1])}")
     chart = line_chart(
         "Production et consommation du jour en watts", series, (0, 24), [(h, f"{h} h") for h in range(0, 25, 6)],
-        lambda h: f"{(start + timedelta(hours=h)).astimezone(tz):%H:%M}", _watts, 3000)
+        lambda h: f"{(start + timedelta(hours=h)).astimezone(tz):%H:%M}", _watts, 3000, reference)
     if required is not None and math.isfinite(required):
-        chart += ('<p class="sub">Seuil de chauffe : consommation lissée de la maison, sans le ballon, '
+        chart += ('<p class="sub">Seuil actuel (pointillés) : consommation de la maison sans le ballon, moyennée sur 15 min, '
                   f"plus l'excédent minimal de {_watts(required)}. La chauffe démarre "
-                  f"{_watts(cfg.heater.hysteresis_w)} au-dessus et s'arrête en dessous.</p>")
+                  f"{_watts(cfg.heater.hysteresis_w)} au-dessus et s'arrête en dessous. Il varie avec la maison : valeurs passées dans le tableau.</p>")
+    if limits:
+        series.append(Series("Seuil de chauffe", "limit", hours(limits), 2.5 * bin_h))  # tableau seulement
     by_hour: dict[int, dict[str, list[float]]] = {}
     for s in series:
         for h, w in s.points:

@@ -270,13 +270,15 @@ def test_measured_power_and_energy_are_shown(site):
 def test_surplus_shown_is_the_one_the_controller_used(site):
     url, path, journal = site
     now = datetime.now(timezone.utc)
-    tick(journal, now)
+    tick(journal, now, pv=PvReading(1700, now))
     zelec.open_store(estimate.load_config(path.parent / "zelec.toml").zelec_store).close()
     assert "Excédent inconnu du contrôleur" in fetch(f"{url}/suivi")[1]
     journal.surplus(now, Surplus(1800, 600, 2442, now), 1113)
     page = fetch(f"{url}/suivi")[1]
     assert "1\u202f200\u00a0W" in page and "1\u202f113\u00a0W" in page and "Excédent suffisant" in page
     assert "1\u202f513\u00a0W" in page and "Seuil de chauffe" in page
+    # Trait pointillé sur toute la largeur, à maison + excédent minimal.
+    assert 'class="threshold"' in page and "Seuil actuel 1\u202f713\u00a0W" in page
     # Même valeur dans les deux autres panneaux.
     for panel in ("/tarifs", "/chauffe-eau"):
         store_estimate(path, now)
